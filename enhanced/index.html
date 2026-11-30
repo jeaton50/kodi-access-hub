@@ -5,7 +5,7 @@
   <meta name="theme-color" content="#0a1622">
   <title>JMediaBox Enhanced Menu</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="enhanced.css">
+  <link rel="stylesheet" href="enhanced.css?v=fav2">
 </head>
 <body>
   <div class="backdrop" id="backdrop" aria-hidden="true"></div>
@@ -15,6 +15,7 @@
         <a class="brand" href="#home">jmediabox</a>
         <span class="device" id="device-name"></span>
       </div>
+      <div class="mini" id="mini" aria-label="TV remote"></div><!-- jmb-mini -->
       <div class="top-right">
         <div class="clock" id="clock"></div>
         <div class="weather" id="weather" hidden><span id="weather-temp"></span><small id="weather-text"></small></div>
@@ -62,6 +63,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <noscript><p class="noscript">The Enhanced menu needs JavaScript.</p></noscript>
   <script src="demo.js" defer></script>
-  <script src="enhanced.js" defer></script>
+  <script src="enhanced.js?v=fav2" defer></script>
 </body>
 </html>

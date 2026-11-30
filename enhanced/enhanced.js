@@ -1130,6 +1130,38 @@
     else if (dir < 0) { const b = view.querySelector('.back'); if (b) b.focus(); }
     return true;
   }
+  // jmb-nav: move focus to the nearest visible control in the arrow's direction.
+  function spatialMove(key, scope) {
+    const cur = document.activeElement;
+    const els = [...scope.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(n =>
+      n !== cur && !n.disabled && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden' && !n.closest('[hidden]'));
+    if (!els.length) return false;
+    if (!cur || cur === document.body || !scope.contains(cur)) {
+      els[0].focus({preventScroll: true}); els[0].scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'smooth'});
+      return true;
+    }
+    const r = cur.getBoundingClientRect();
+    const horiz = key === 'ArrowLeft' || key === 'ArrowRight';
+    const sign = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : -1;
+    let best = null, bestD = Infinity;
+    for (const n of els) {
+      const nr = n.getBoundingClientRect();
+      if (!nr.width && !nr.height) continue;
+      // gap along the arrow's direction; must be ahead of the current control
+      const ahead = horiz ? (sign > 0 ? nr.left - r.right : r.left - nr.right) : (sign > 0 ? nr.top - r.bottom : r.top - nr.bottom);
+      const centre = horiz ? (sign > 0 ? nr.left - r.left : r.right - nr.right) : (sign > 0 ? nr.top - r.top : r.bottom - nr.bottom);
+      if (ahead < -4 && centre <= 4) continue;
+      if (centre <= 4) continue;
+      const overlap = horiz ? Math.min(r.bottom, nr.bottom) - Math.max(r.top, nr.top) : Math.min(r.right, nr.right) - Math.max(r.left, nr.left);
+      const side = overlap > 0 ? 0 : -overlap;
+      const d = Math.max(ahead, 0) + side * 3 + (overlap > 0 ? 0 : 40);
+      if (d < bestD) { best = n; bestD = d; }
+    }
+    if (!best) return false;
+    best.focus({preventScroll: true});
+    best.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'smooth'});
+    return true;
+  }
   document.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === 'Escape') {
@@ -1137,22 +1169,26 @@
       if (location.hash && location.hash !== '#home') { history.back(); e.preventDefault(); }
       return;
     }
-    if (!/^Arrow/.test(e.key) || !$('sheet').hidden) return;
+    if (!/^Arrow/.test(e.key)) return;
+    const sheetOpen = !$('sheet').hidden;
     const cur = document.activeElement;
-    if (cur && cur.tagName === 'INPUT') return;
-    if (location.hash === '#remote') {
+    // Text boxes keep left/right for the cursor; up/down move out of them.
+    if (cur && (cur.tagName === 'INPUT' || cur.tagName === 'TEXTAREA') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+    if (cur && cur.tagName === 'SELECT') return;
+    if (!sheetOpen && location.hash === '#remote') {
       // On the Remote page the arrow keys steer the TV, like the remote's d-pad.
       rpc('Input.' + e.key.slice(5)).catch(err => toast(err.message, true));
       e.preventDefault();
       return;
     }
-    if (!cur) return;
-    const parentNav = cur.parentElement && cur.parentElement.dataset.nav;
-    if (!parentNav) return;
-    let handled = false;
-    if (parentNav === 'row' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) handled = moveVertical(e.key === 'ArrowDown' ? 1 : -1);
-    else handled = moveGrid(cur, e.key);
-    if (handled) e.preventDefault();
+    // jmb-nav: rows and grids keep their own moves; anything else (detail card, header, search, edges) uses nearest-in-direction.
+    const before = document.activeElement;
+    const parentNav = !sheetOpen && cur && cur.parentElement && cur.parentElement.dataset.nav;
+    if (parentNav) {
+      if (parentNav === 'row' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) moveVertical(e.key === 'ArrowDown' ? 1 : -1);
+      else moveGrid(cur, e.key);
+    }
+    if (document.activeElement !== before || spatialMove(e.key, sheetOpen ? $('sheet') : document.body)) e.preventDefault();
   });
 
   // ---------- Header: clock, weather, now playing ----------
@@ -1225,6 +1261,69 @@
     } else banner.append('Open it from Connect → Enhanced menu to control your TV.');
     $('device-name').textContent = 'Preview';
   }
+
+  // ---------- jmb-mini: compact TV remote in the header ----------
+  function buildMini() {
+    const box = $('mini');
+    if (!box) return;
+    const send = (m, p) => rpc(m, p).catch(e => toast(e.message, true));
+    const act = a => () => send('Input.ExecuteAction', {action: a});
+    const btn = (label, fn, cls, aria, sub) => {
+      const b = el('button', 'm ' + (cls || ''));
+      b.type = 'button';
+      b.append(el('span', 'mi', label));
+      if (sub) b.append(el('small', '', sub));
+      if (aria) { b.setAttribute('aria-label', aria); b.title = aria; }
+      b.addEventListener('click', fn);
+      return b;
+    };
+    const pad = el('div', 'mini-pad');
+    pad.append(
+      btn('+', () => send('Application.SetVolume', {volume: 'increment'}), '', 'Volume up'),
+      btn('⏯', act('playpause'), '', 'Play or pause'),
+      btn('▲', () => send('Input.Up'), '', 'Up'),
+      btn('☰', () => send('Input.ContextMenu'), '', 'Menu'),
+      btn('+', act('channelup'), '', 'Channel up'),
+      btn('🔇', () => send('Application.SetMute', {mute: 'toggle'}), '', 'Mute', 'VOL'),
+      btn('◀', () => send('Input.Left'), '', 'Left'),
+      btn('OK', () => send('Input.Select'), 'ok', 'OK'),
+      btn('▶', () => send('Input.Right'), '', 'Right'),
+      btn('▦', () => send('GUI.ActivateWindow', {window: 'tvguide'}), '', 'TV guide', 'CH'),
+      btn('−', () => send('Application.SetVolume', {volume: 'decrement'}), '', 'Volume down'),
+      btn('↩', () => send('Input.Back'), '', 'Back'),
+      btn('▼', () => send('Input.Down'), '', 'Down'),
+      btn('ⓘ', () => send('Input.Info'), '', 'Info'),
+      btn('−', act('channeldown'), '', 'Channel down'));
+    const wide = el('div', 'mini-wide');
+    wide.append(
+      btn('⌂', () => send('Input.Home'), '', 'TV home', 'Home'),
+      btn('⏪', act('rewind'), '', 'Rewind', 'Rewind'),
+      btn('⏩', act('fastforward'), '', 'Fast forward', 'Fast forward'));
+    const kb = el('form', 'mini-kb');
+    const input = el('input');
+    input.type = 'text'; input.placeholder = 'Type here, Enter sends to the TV'; input.setAttribute('aria-label', 'Text for the TV keyboard');
+    kb.append(input); kb.hidden = true;
+    kb.addEventListener('submit', e => {
+      e.preventDefault();
+      send('Input.SendText', {text: input.value, done: true}).then(() => { input.value = ''; kb.hidden = true; toast('Sent to the TV'); });
+    });
+    const kbBtn = btn('⌨', () => { kb.hidden = !kb.hidden; if (!kb.hidden) input.focus(); }, 'kbbtn', 'Phone keyboard', 'Phone keyboard');
+    const toggle = el('button', 'mini-toggle');
+    toggle.type = 'button';
+    let collapsed = false;
+    try { collapsed = localStorage.getItem('jmbMiniHidden') === '1'; } catch {}
+    const apply = () => {
+      box.classList.toggle('collapsed', collapsed);
+      toggle.textContent = collapsed ? '🎮 Remote' : 'Hide remote';
+      toggle.setAttribute('aria-expanded', String(!collapsed));
+    };
+    toggle.addEventListener('click', () => { collapsed = !collapsed; try { localStorage.setItem('jmbMiniHidden', collapsed ? '1' : '0'); } catch {} apply(); });
+    const body = el('div', 'mini-body');
+    body.append(pad, wide, kbBtn, kb);
+    box.replaceChildren(body, toggle);
+    apply();
+  }
+  buildMini();
   tickClock();
   setInterval(tickClock, 15000);
   loadWeather();
