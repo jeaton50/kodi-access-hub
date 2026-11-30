@@ -300,6 +300,16 @@
       isFavorite(it).then(on => setStar(button, !!on)).catch(() => setStar(button, false));
     } finally { button.disabled = false; }
   }
+  async function removeFavorite(it, quiet) {
+    if (!quiet && !window.confirm('Remove "' + it.title + '" from favorites?')) return false;
+    try {
+      const after = await flipFavorite(it);
+      if (after) throw new Error('Kodi kept it');
+      closeSheet();
+      if (location.hash.startsWith('#favorites')) route();
+      return true;
+    } catch (e) { toast('Could not remove it: ' + e.message, true); return false; }
+  }
   function setStar(button, on) {
     button.textContent = on ? '★ In favorites' : '☆ Add to favorites';
     button.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -510,7 +520,9 @@
       }
       if (it.type !== 'unknown' || it.year || isEpisode(it)) add('Find streams', () => findStreams(it), true);
     }
-    if (!isLauncher(it) && !it.__tvOnly) {
+    if (it.__fav) {
+      add('✕ Remove from favorites', () => removeFavorite(it), true);
+    } else if (!isLauncher(it) && !it.__tvOnly) {
       const star = add('☆ Add to favorites', () => toggleFavorite(it, star), true);
       setStar(star, !!it.__fav);
       if (!it.__fav) isFavorite(it).then(on => { if (on != null && star.isConnected) setStar(star, on); }).catch(() => {});
@@ -985,7 +997,32 @@
       add.addEventListener('click', () => go('#channels/pick'));
       head.append(add);
     }
-    const tiles = list.map(favItem).map(it => ({it, node: tile(it, 'wide', openItem)}));
+    // Remove mode: each tile shows ✕ and a tap takes it out of favorites.
+    let removing = false;
+    const rm = el('button', 'action secondary remove-toggle', '✕ Remove favorites');
+    rm.type = 'button';
+    rm.hidden = !list.length;
+    head.append(rm);
+    rm.addEventListener('click', () => {
+      removing = !removing;
+      grid.classList.toggle('removing', removing);
+      rm.textContent = removing ? '✓ Done removing' : '✕ Remove favorites';
+      rm.setAttribute('aria-pressed', String(removing));
+      setHero(title, removing ? 'Tap a favorite to remove it' : plural(list.length, 'favorite') + '  •  the same list as the TV', '', '');
+    });
+    const onFav = async (it, node) => {
+      if (!removing) return openItem(it);
+      if (!window.confirm('Remove "' + it.title + '" from favorites?')) return;
+      node.disabled = true;
+      try {
+        if (await flipFavorite(it)) throw new Error('Kodi kept it');
+        node.remove();
+        list = list.filter(f => f !== it.__spec);
+        if (!list.length) { grid.append(el('p', 'empty', group.none)); rm.hidden = true; }
+        setHero(title, 'Tap a favorite to remove it  •  ' + plural(list.length, 'favorite') + ' left', '', '');
+      } catch (e) { node.disabled = false; toast('Could not remove it: ' + e.message, true); }
+    };
+    const tiles = list.map(favItem).map(it => { const node = tile(it, 'wide', () => onFav(it, node)); node.querySelector('.art').append(el('span', 'rm-x', '✕')); return {it, node}; });
     grid.replaceChildren(...tiles.map(t => t.node));
     setHero(title, list.length ? plural(list.length, 'favorite') + '  •  the same list as the TV' : 'None yet', '', '');
     if (!list.length) grid.append(el('p', 'empty', group.none));

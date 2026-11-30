@@ -211,6 +211,13 @@ a { color: inherit; }
 .grid.picking .tile.saving .art { opacity: .45; }
 .pick-toggle[aria-pressed="true"] { background: #6b5a24; color: #fff; }
 
+/* Favorites remove mode */
+.tile .rm-x { display: none; position: absolute; top: 6px; right: 8px; width: 30px; height: 30px; border-radius: 50%; background: #b3261e; color: #fff; font-size: 17px; line-height: 30px; text-align: center; }
+.grid.removing .tile .art { position: relative; }
+.grid.removing .tile .rm-x { display: block; }
+.grid.removing .tile .art { outline: 2px dashed #b3261e; outline-offset: -2px; }
+.remove-toggle[aria-pressed="true"] { background: #7a2420; color: #fff; }
+
 /* Favorites: two big group cards */
 .cards.fav-groups { grid-template-columns: repeat(2, minmax(0, 360px)); }
 .fav-groups .card { min-height: 160px; }
