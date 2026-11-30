@@ -125,6 +125,7 @@
   const favs = [
     {title: 'Northern Lights (2008)', type: 'media', path: 'plugin://demo/movie/0', thumbnail: movies[0].art.poster},
     {title: 'Harbor Patrol', type: 'window', window: 'videos', windowparameter: 'plugin://demo/show/0', thumbnail: shows[0].art.poster},
+    {title: '55.3 MeTV+', type: 'media', path: 'pvr://channels/tv/All%20channels@-1/1@pvr.iptvsimple_553.pvr', thumbnail: ''},
     {title: 'TV Mix', type: 'script', path: '/storage/.kodi/addons/plugin.video.tv.mix/channel_action.py', thumbnail: ''}
   ];
   let playing = null;

@@ -289,7 +289,7 @@
       const after = (await favorites(true)).some(f => favKey(f) === favKey(spec));
       setStar(button, after);
       toast(after === before ? 'Favorites unchanged' : after ? 'Added to favorites: ' + spec.title : 'Removed from favorites: ' + spec.title);
-      if (location.hash === '#favorites' && !after) { closeSheet(); route(); }
+      if (location.hash.startsWith('#favorites/') && !after) { closeSheet(); route(); }
     } catch (e) {
       toast('Could not change favorites: ' + e.message, true);
       isFavorite(it).then(on => setStar(button, !!on)).catch(() => setStar(button, false));
@@ -878,23 +878,64 @@
     autofocus(padBox.querySelector('.ok'));
   }
 
-  async function renderFavorites(token) {
+  // Favorites are split into two groups: live TV channels, and everything else.
+  const isChannelFav = f => /^pvr:\/\//.test(f.path || '') || /^pvr:\/\//.test(f.windowparameter || '') || /^(tvchannels|tvguide)$/i.test(f.window || '');
+  const FAV_GROUPS = {
+    channels: {label: 'TV Channel Favorites', card: 'channels', test: isChannelFav, none: 'No channel favorites yet. Open a channel and choose ☆ Add to favorites.'},
+    random: {label: 'Random Favorites', card: 'favorites', test: f => !isChannelFav(f), none: 'Nothing here yet. Open a movie, show or episode and choose ☆ Add to favorites.'}
+  };
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  async function renderFavoriteGroups(token) {
     setHero('Favorites', 'Loading…', '', '');
-    const {head, filter} = pageHead('Favorites', true);
-    const grid = el('div', 'grid wide');
-    grid.dataset.nav = 'grid';
-    view.replaceChildren(head, grid);
-    autofocus(head.querySelector('.back'));
+    const {head} = pageHead('Favorites', false);
+    const cards = el('nav', 'cards fav-groups');
+    cards.dataset.nav = 'row';
+    cards.setAttribute('aria-label', 'Favorite groups');
+    view.replaceChildren(head, cards);
     let list;
     try { list = await favorites(true); } catch (e) {
       if (token === navToken) setHero('Favorites', 'Could not load favorites: ' + e.message, '', '');
       return;
     }
     if (token !== navToken) return;
+    for (const [id, g] of Object.entries(FAV_GROUPS)) {
+      const n = list.filter(g.test).length;
+      const b = el('button', 'card');
+      b.type = 'button';
+      b.dataset.card = g.card;
+      b.append(el('strong', null, g.label), el('span', null, plural(n, 'favorite')));
+      b.addEventListener('click', () => go('#favorites/' + id));
+      const hero = () => setHero(g.label, plural(n, 'favorite'), '', '');
+      b.addEventListener('focus', hero);
+      b.addEventListener('mouseenter', hero);
+      cards.append(b);
+    }
+    setHero('Favorites', list.length ? plural(list.length, 'favorite') + '  •  the same list as the TV' : 'No favorites yet', '', '');
+    autofocus(cards.querySelector('.card'));
+  }
+
+  async function renderFavorites(token, groupId) {
+    const group = FAV_GROUPS[groupId];
+    if (!group) return renderFavoriteGroups(token);
+    const title = group.label;
+    setHero(title, 'Loading…', '', '');
+    const {head, filter} = pageHead(title, true);
+    head.querySelector('.back').textContent = '‹ Favorites';
+    const grid = el('div', 'grid wide');
+    grid.dataset.nav = 'grid';
+    view.replaceChildren(head, grid);
+    autofocus(head.querySelector('.back'));
+    let list;
+    try { list = await favorites(true); } catch (e) {
+      if (token === navToken) setHero(title, 'Could not load favorites: ' + e.message, '', '');
+      return;
+    }
+    if (token !== navToken) return;
+    list = list.filter(group.test);
     const tiles = list.map(favItem).map(it => ({it, node: tile(it, 'wide', openItem)}));
     grid.replaceChildren(...tiles.map(t => t.node));
-    setHero('Favorites', list.length ? list.length + ' favorites  •  the same list as the TV' : 'No favorites yet', '', '');
-    if (!list.length) grid.append(el('p', 'empty', 'Open any movie, show, episode or channel and choose ☆ Add to favorites.'));
+    setHero(title, list.length ? plural(list.length, 'favorite') + '  •  the same list as the TV' : 'None yet', '', '');
+    if (!list.length) grid.append(el('p', 'empty', group.none));
     filter.addEventListener('input', () => {
       const q = filter.value.trim().toLowerCase();
       for (const t of tiles) t.node.hidden = q !== '' && !t.it.title.toLowerCase().includes(q);
@@ -952,7 +993,7 @@
     if (name === 'search') return renderSearch(decodeURIComponent(arg || ''), token);
     if (name === 'remote') return renderRemote();
     if (name === 'power') return renderPower();
-    if (name === 'favorites') return renderFavorites(token);
+    if (name === 'favorites') return renderFavorites(token, arg);
     return renderHome(token);
   }
 
