@@ -202,6 +202,15 @@ a { color: inherit; }
 .toast.error { background: #f19a8e; }
 .noscript { padding: 40px; }
 
+/* Channel pick mode */
+.tile .fav-star { position: absolute; top: 6px; right: 8px; font-size: 22px; line-height: 1; color: #f2c94c; display: none; text-shadow: 0 1px 3px #000; }
+.tile.channel .art { position: relative; }
+.tile.channel.is-fav .fav-star, .grid.picking .tile .fav-star { display: block; }
+.grid.picking .tile:not(.is-fav) .art { opacity: .75; }
+.grid.picking .tile.is-fav .art { outline: 3px solid #f2c94c; outline-offset: -3px; }
+.grid.picking .tile.saving .art { opacity: .45; }
+.pick-toggle[aria-pressed="true"] { background: #6b5a24; color: #fff; }
+
 /* Favorites: two big group cards */
 .cards.fav-groups { grid-template-columns: repeat(2, minmax(0, 360px)); }
 .fav-groups .card { min-height: 160px; }

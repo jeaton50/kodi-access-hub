@@ -277,18 +277,23 @@
     const spec = await favSpec(it);
     return (await favorites()).some(f => favKey(f) === favKey(spec));
   }
+  // Adds or removes one favorite (Kodi toggles on the same path) and reports the new state.
+  async function flipFavorite(it) {
+    const spec = await favSpec(it);
+    const before = (await favorites(true)).some(f => favKey(f) === favKey(spec));
+    const params = {title: spec.title, type: spec.type};
+    for (const k of ['path', 'window', 'windowparameter', 'thumbnail']) if (spec[k]) params[k] = spec[k];
+    await rpc('Favourites.AddFavourite', params);
+    const after = (await favorites(true)).some(f => favKey(f) === favKey(spec));
+    toast(after === before ? 'Favorites unchanged' : after ? 'Added to favorites: ' + spec.title : 'Removed from favorites: ' + spec.title);
+    return after;
+  }
   async function toggleFavorite(it, button) {
     try {
       button.disabled = true;
       button.textContent = 'Saving…';
-      const spec = await favSpec(it);
-      const before = (await favorites(true)).some(f => favKey(f) === favKey(spec));
-      const params = {title: spec.title, type: spec.type};
-      for (const k of ['path', 'window', 'windowparameter', 'thumbnail']) if (spec[k]) params[k] = spec[k];
-      await rpc('Favourites.AddFavourite', params);
-      const after = (await favorites(true)).some(f => favKey(f) === favKey(spec));
+      const after = await flipFavorite(it);
       setStar(button, after);
-      toast(after === before ? 'Favorites unchanged' : after ? 'Added to favorites: ' + spec.title : 'Removed from favorites: ' + spec.title);
       if (location.hash.startsWith('#favorites/') && !after) { closeSheet(); route(); }
     } catch (e) {
       toast('Could not change favorites: ' + e.message, true);
@@ -691,21 +696,56 @@
     return 'poster';
   }
 
-  async function renderChannels(token) {
+  async function renderChannels(token, startPicking) {
     setHero('TV Channels', 'Loading the guide…', '', '');
     const {head, filter} = pageHead('Channels', true);
+    // Pick mode: tapping a channel adds it to (or removes it from) TV Channel Favorites instead of tuning it.
+    let picking = !!startPicking;
+    const pick = el('button', 'action secondary pick-toggle');
+    pick.type = 'button';
+    head.append(pick);
     const grid = el('div', 'grid channel');
     grid.dataset.nav = 'grid';
     view.replaceChildren(head, grid);
     autofocus(head.querySelector('.back'));
+    let favNames = new Set();
+    const loadFavNames = async () => { favNames = new Set((await favorites(true)).filter(isChannelFav).map(f => f.title)); };
+    const markTile = (node, it) => {
+      const on = favNames.has(it.label);
+      node.classList.toggle('is-fav', on);
+      const star = node.querySelector('.fav-star');
+      if (star) star.textContent = on ? '★' : '☆';
+      node.setAttribute('aria-pressed', picking ? String(on) : 'false');
+    };
+    const showPickState = () => {
+      grid.classList.toggle('picking', picking);
+      pick.textContent = picking ? '✓ Done picking' : '☆ Pick favorites';
+      pick.setAttribute('aria-pressed', String(picking));
+      setHero('TV Channels', picking ? 'Tap channels to add or remove them from TV Channel Favorites  •  ' + favNames.size + ' picked'
+        : (items ? items.length + ' channels  •  select one to watch on the TV' : 'Loading the guide…'), '', '');
+      for (const n of grid.querySelectorAll('.tile')) markTile(n, n.__item);
+    };
+    pick.addEventListener('click', () => { picking = !picking; showPickState(); });
+    const onTile = async (it, node) => {
+      if (!picking) return openItem(it);
+      node.disabled = true;
+      node.classList.add('saving');
+      try {
+        await flipFavorite(it);
+        await loadFavNames();
+      } catch (e) { toast('Could not change favorites: ' + e.message, true); }
+      finally { node.disabled = false; node.classList.remove('saving'); showPickState(); }
+    };
+    let items = null;
     let list;
     try { list = await channels(true); } catch (e) {
       if (token === navToken) setHero('TV Channels', 'Could not load channels: ' + e.message, '', '');
       return;
     }
     if (token !== navToken) return;
-    const items = list.map(c => Object.assign({__channel: true, __text: [c.label, (c.broadcastnow || {}).title, (c.broadcastnext || {}).title].join(' ').toLowerCase()}, c));
-    setHero('TV Channels', items.length + ' channels  •  select one to watch on the TV', '', '');
+    items = list.map(c => Object.assign({__channel: true, __text: [c.label, (c.broadcastnow || {}).title, (c.broadcastnext || {}).title].join(' ').toLowerCase()}, c));
+    await loadFavNames().catch(() => {});
+    if (token !== navToken) return;
     // Render in pages: a box can carry thousands of channels.
     const PAGE = 120;
     let matches = items;
@@ -714,7 +754,13 @@
     more.type = 'button';
     const renderMore = () => {
       const next = matches.slice(shown, shown + PAGE);
-      grid.append(...next.map(it => tile(it, 'channel', openItem)));
+      grid.append(...next.map(it => {
+        const node = tile(it, 'channel', () => onTile(it, node));
+        node.__item = it;
+        node.querySelector('.art').append(el('span', 'fav-star', '☆'));
+        markTile(node, it);
+        return node;
+      }));
       shown += next.length;
       more.hidden = shown >= matches.length;
       more.textContent = 'Show more channels (' + (matches.length - shown) + ' left)';
@@ -722,6 +768,7 @@
     more.addEventListener('click', renderMore);
     view.append(more);
     renderMore();
+    showPickState();
     let filterTimer;
     filter.addEventListener('input', () => {
       clearTimeout(filterTimer);
@@ -932,6 +979,12 @@
     }
     if (token !== navToken) return;
     list = list.filter(group.test);
+    if (groupId === 'channels') {
+      const add = el('button', 'action secondary', '＋ Pick channels');
+      add.type = 'button';
+      add.addEventListener('click', () => go('#channels/pick'));
+      head.append(add);
+    }
     const tiles = list.map(favItem).map(it => ({it, node: tile(it, 'wide', openItem)}));
     grid.replaceChildren(...tiles.map(t => t.node));
     setHero(title, list.length ? plural(list.length, 'favorite') + '  •  the same list as the TV' : 'None yet', '', '');
@@ -989,7 +1042,7 @@
     if (name === 'find' && Object.hasOwn(FINDERS, decodeURIComponent(rest[0] || ''))) {
       return renderFind(decodeURIComponent(rest[0]), decodeURIComponent(rest.slice(1).join('/')), token);
     }
-    if (name === 'channels') return renderChannels(token);
+    if (name === 'channels') return renderChannels(token, arg === 'pick');
     if (name === 'search') return renderSearch(decodeURIComponent(arg || ''), token);
     if (name === 'remote') return renderRemote();
     if (name === 'power') return renderPower();
