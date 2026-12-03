@@ -37,7 +37,7 @@
     svc('CINEHD', 'plugin://plugin.video.cinehd/', 5, 1), svc('More Services', JMB + 'more-services', 6, 1)];
   const liveTv = [svc('Program Guide', JMB + 'live-tv&go=0', 0), svc('All Channels', JMB + 'live-tv&go=1', 1), svc('Recordings', JMB + 'live-tv&go=2', 2),
     svc('TV Mix', JMB + 'live-tv&go=3', 3), svc('Custom Channels', JMB + 'custom-channels', 4, 1)];
-  const moreServices = [svc('TubiTV', JMB + 'more-services&go=4', 0), svc('YouTube', JMB + 'more-services&go=5', 1), svc('Pluto TV', JMB + 'more-services&go=8', 2)];
+  const moreServices = [svc('TubiTV', JMB + 'more-services&go=4', 0), svc('YouTube', JMB + 'more-services&go=5', 1)];
   const menu = (base, entries) => entries.map(([label, q, file], i) => ({label, title: label, type: 'unknown', filetype: file ? 'file' : 'directory', file: base + q, art: {thumb: poster(label, i + 1, 640, 360)}}));
   const asMovie = (m, file) => Object.assign({}, m, {file});
   const asShow = (sh, file, type) => Object.assign({}, sh, {file, type: type || 'tvshow', plot: 'A sample series. Pick it to see its seasons on the phone.'});

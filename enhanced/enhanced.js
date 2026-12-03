@@ -175,7 +175,7 @@
     'tubi': 'plugin://plugin.video.tubitv/', 'tubitv': 'plugin://plugin.video.tubitv/',
     'debrid cloud': 'plugin://plugin.video.realizerx/?action=rdNavigator', 'realizer (py3)': 'plugin://plugin.video.realizerx/',
     'youtube': 'plugin://plugin.video.youtube/', 'tmdb helper': 'plugin://plugin.video.themoviedb.helper/',
-    'pluto tv': 'plugin://slyguy.pluto.tv.provider/', 'samsung tv plus': 'plugin://slyguy.samsung.tv.plus/',
+    'samsung tv plus': 'plugin://slyguy.samsung.tv.plus/',
     'pbs live': 'plugin://slyguy.pbs.live/', 'plex live': 'plugin://slyguy.plex.live/',
     'comet tv live': 'plugin://plugin.video.comettv/', 'shout factory tv': 'plugin://plugin.video.shoutfactorytv/',
     'tv mix': 'plugin://plugin.video.tv.mix/', 'twilight zone tv': 'plugin://plugin.video.twilight.zone.tv/',
