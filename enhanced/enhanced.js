@@ -178,7 +178,7 @@
     'samsung tv plus': 'plugin://slyguy.samsung.tv.plus/',
     'pbs live': 'plugin://slyguy.pbs.live/', 'plex live': 'plugin://slyguy.plex.live/',
     'comet tv live': 'plugin://plugin.video.comettv/', 'shout factory tv': 'plugin://plugin.video.shoutfactorytv/',
-    'tv mix': 'plugin://plugin.video.tv.mix/', 'twilight zone tv': 'plugin://plugin.video.twilight.zone.tv/',
+    'tv mix': 'plugin://plugin.video.tv.mix/',
     'three stooges tv': 'plugin://plugin.video.three.stooges.tv/', 'beverly hillbillies tv': 'plugin://plugin.video.beverly.hillbillies/',
     'archive tv channels': 'plugin://plugin.video.archive.channels/',
     'program guide': '#channels', 'all channels': '#channels', 'live tv guide (home)': '#channels'
@@ -221,7 +221,7 @@
     const label = clean(it.label);
     // Other add-ons' search entries ask on the TV; Jacktook and YouTube search menus are plain folders.
     if (/^(new\s+)?search\b/i.test(label) && !FINDERS[id] && (it.filetype === 'file' || !/^plugin\.video\.(jacktook|youtube)$/.test(id))) return {tv: true};
-    // Channel add-ons (TV Mix, Twilight Zone TV…) start or stop playback from folder entries such as "Play …" or "Start TV Mix".
+    // Channel add-ons (TV Mix, Three Stooges TV…) start or stop playback from folder entries such as "Play …" or "Start TV Mix".
     if (it.filetype === 'directory' && /^(play|start|stop)\b/i.test(label)) return {tv: true, action: true};
     return null;
   }

@@ -135,7 +135,7 @@
     if (/page=streaming/.test(path)) return services;
     if (/page=live-tv/.test(path)) return liveTv;
     if (/page=more-services/.test(path)) return moreServices;
-    if (/page=custom-channels/.test(path)) return [svc('Twilight Zone TV', JMB + 'custom-channels&go=0', 1), svc('Three Stooges TV', JMB + 'custom-channels&go=1', 2)];
+    if (/page=custom-channels/.test(path)) return [svc('Three Stooges TV', JMB + 'custom-channels&go=0', 1)];
     if (!/jellycon|demo/.test(path)) { const r = addon(path); if (r) return r; }
     const w = /type=([a-z_]+)/.exec(path);
     if (w && dirs[w[1]]) return dirs[w[1]]();
