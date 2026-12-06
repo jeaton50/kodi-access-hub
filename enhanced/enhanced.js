@@ -48,7 +48,7 @@
     {id: 'channels', label: 'TV Channels', sub: 'Live TV, guide', go: '#channels'},
     {id: 'streaming', label: 'Streaming', sub: 'Your services', go: '#browse/streaming'},
     {id: 'favorites', label: 'Favorites', sub: 'Your picks', go: '#favorites'},
-    {id: 'search', label: 'Search', sub: 'Library + streams', go: '#search'},
+    {id: 'search', label: 'Search', sub: 'Genres, library, streams', go: '#search'},
     {id: 'remote', label: 'Remote', sub: 'Control the TV', go: '#remote'},
     {id: 'power', label: 'Power', sub: 'Shut down safely', go: '#power'}
   ];
@@ -1069,7 +1069,29 @@
     });
     streams.addEventListener('click', () => { const q = input.value.trim(); if (q) jacktookQuery(q); else input.focus(); });
     view.replaceChildren(head, form);
-    if (!query) { if (tvStyle) input.focus(); return; }
+    if (!query) {
+      // Browse by genre: one tap opens Advanced search with that genre picked.
+      const box = el('fieldset', 'adv-group genres search-genres');
+      box.append(el('legend', null, 'Browse by genre'));
+      const chips = el('div', 'chips');
+      chips.dataset.nav = 'row';
+      box.append(chips);
+      view.append(box);
+      const paint = names => {
+        chips.replaceChildren(...names.map(name => {
+          const b = el('button', 'chip', name);
+          b.type = 'button';
+          b.addEventListener('click', () => go('#adv/' + new URLSearchParams({g: name}).toString()));
+          return b;
+        }));
+        if (!names.length) chips.append(el('p', 'empty', 'Loading genres…'));
+      };
+      paint(learnGenres(cacheGet(GENRES_PATH)));
+      libraryGenres().then(names => { if (token === navToken) paint(names); })
+        .catch(() => { if (token === navToken && !chips.querySelector('.chip')) chips.replaceChildren(el('p', 'empty', 'Could not load genres from Jellyfin.')); });
+      if (tvStyle) input.focus();
+      return;
+    }
     setHero('Search: ' + query, 'Searching…', '', '');
     const groups = [
       {title: 'Movies in your library', type: 'Movie', style: 'poster'},
