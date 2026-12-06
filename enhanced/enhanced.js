@@ -129,6 +129,16 @@
     const r = await rpc('Files.GetDirectory', args);
     return (r && r.files) || [];
   }
+  // Channel groups from the playlists (genres such as Comedy, News, Sports), A-Z, without the catch-all group.
+  let groupsCache = null;
+  async function channelGroups() {
+    if (groupsCache && Date.now() - groupsCache.at < 600000) return groupsCache.list;
+    const r = await rpc('PVR.GetChannelGroups', {channeltype: 'tv'});
+    const list = ((r && r.channelgroups) || []).filter(g => !/^all channels$/i.test(g.label) && g.channelgroupid !== 'alltv')
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, {sensitivity: 'base'}));
+    groupsCache = {at: Date.now(), list};
+    return list;
+  }
   async function channels(force) {
     if (channelsCache && !force && Date.now() - channelsCache.at < 60000) return channelsCache.list;
     const r = await rpc('PVR.GetChannels', {channelgroupid: 'alltv', properties: CHANNEL_PROPS});
@@ -932,7 +942,7 @@
     return 'poster';
   }
 
-  async function renderChannels(token, startPicking) {
+  async function renderChannels(token, startPicking, startGroup) {
     setHero('TV Channels', 'Loading the guide…', '', '');
     const {head, filter} = pageHead('Channels', true);
     // Pick mode: tapping a channel adds it to (or removes it from) TV Channel Favorites instead of tuning it.
@@ -994,6 +1004,39 @@
     };
     const vc = viewControls('channels', CH_SORTS, grid, how => { sortItems(how); filter.dispatchEvent(new Event('input')); });
     head.insertBefore(vc.box, pick);
+    // Genre: the playlist's channel groups (Comedy, News, Sports…). The guide itself has no usable genres (all "Other / Unknown").
+    let groupIds = null, groupName = '';
+    const genreWrap = el('label', 'view-pick');
+    genreWrap.append(el('span', null, 'Genre'));
+    const genreSel = el('select');
+    genreSel.setAttribute('aria-label', 'Genre');
+    const allOpt = el('option', null, 'All channels');
+    allOpt.value = '';
+    genreSel.append(allOpt);
+    genreWrap.append(genreSel);
+    vc.box.prepend(genreWrap);
+    let savedGroup = startGroup || '';
+    if (!startGroup) { try { savedGroup = localStorage.getItem('jmb-ch-genre') || ''; } catch { /* storage blocked */ } }
+    const setGroup = async id => {
+      try { localStorage.setItem('jmb-ch-genre', id); } catch { /* storage blocked */ }
+      genreSel.value = id;
+      if (!id) { groupIds = null; groupName = ''; filter.dispatchEvent(new Event('input')); return; }
+      genreSel.disabled = true;
+      try {
+        const r = await rpc('PVR.GetChannels', {channelgroupid: +id, properties: ['hidden']});
+        if (token !== navToken) return;
+        groupIds = new Set(((r && r.channels) || []).map(c => c.channelid));
+        groupName = genreSel.selectedOptions[0] ? genreSel.selectedOptions[0].textContent : '';
+      } catch (e) { toast('Could not load that genre: ' + e.message, true); groupIds = null; groupName = ''; genreSel.value = ''; }
+      finally { genreSel.disabled = false; }
+      filter.dispatchEvent(new Event('input'));
+    };
+    genreSel.addEventListener('change', () => setGroup(genreSel.value));
+    const loadGroups = () => channelGroups().then(groups => {
+      if (token !== navToken) return;
+      for (const g of groups) { const o = el('option', null, g.label); o.value = String(g.channelgroupid); genreSel.append(o); }
+      if (savedGroup && groups.some(g => String(g.channelgroupid) === String(savedGroup))) setGroup(String(savedGroup));
+    }).catch(() => { genreWrap.hidden = true; });
     await loadFavNames().catch(() => {});
     if (token !== navToken) return;
     sortItems(vc.state.sort);
@@ -1034,14 +1077,16 @@
       clearTimeout(filterTimer);
       filterTimer = setTimeout(() => {
         const q = filter.value.trim().toLowerCase();
-        matches = q ? items.filter(it => it.__text.includes(q)) : items;
+        matches = q || groupIds ? items.filter(it => (!q || it.__text.includes(q)) && (!groupIds || groupIds.has(it.channelid))) : items;
         shown = 0;
         grid.replaceChildren();
         if (!matches.length) grid.append(el('p', 'empty', 'No channels match.'));
+        if (!picking) setHero('TV Channels', (groupName ? groupName + ': ' : '') + plural(matches.length, 'channel') + '  •  select one to watch on the TV', '', '');
         renderMore();
         requestAnimationFrame(topUp);
       }, 200);
     });
+    loadGroups();
   }
 
   async function renderSearch(query, token) {
@@ -1738,7 +1783,7 @@
     if (name === 'find' && Object.hasOwn(FINDERS, decodeURIComponent(rest[0] || ''))) {
       return renderFind(decodeURIComponent(rest[0]), decodeURIComponent(rest.slice(1).join('/')), token);
     }
-    if (name === 'channels') return renderChannels(token, arg === 'pick');
+    if (name === 'channels') return renderChannels(token, arg === 'pick', rest[0] === 'genre' ? rest[1] || '' : '');
     if (name === 'search') return renderSearch(decodeURIComponent(arg || ''), token);
     if (name === 'adv') return renderAdvanced(arg, token);
     if (name === 'remote') return renderRemote();

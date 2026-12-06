@@ -168,7 +168,9 @@
           if (p.limits) files = files.slice(p.limits.start, p.limits.end);
           return {files: files.map(f => Object.assign({}, f))};
         }
-        case 'PVR.GetChannels': { const withIds = chans.map(c => Object.assign({uniqueid: 1000 + c.channelid, clientid: 2}, c)); return {channels: p.limits ? withIds.slice(p.limits.start, p.limits.end) : withIds}; }
+        case 'PVR.GetChannelGroups': return {channelgroups: [{channelgroupid: 'alltv', label: 'All channels'}, {channelgroupid: 6, label: 'Comedy'}, {channelgroupid: 69, label: 'News'}, {channelgroupid: 70, label: 'Sports'}]};
+        case 'PVR.GetChannels': if (typeof p.channelgroupid === 'number') return {channels: chans.filter((c, i) => i % 3 === p.channelgroupid % 3)};
+        { const withIds = chans.map(c => Object.assign({uniqueid: 1000 + c.channelid, clientid: 2}, c)); return {channels: p.limits ? withIds.slice(p.limits.start, p.limits.end) : withIds}; }
         case 'XBMC.GetInfoLabels': return {'Weather.Temperature': '41°F', 'Weather.Conditions': 'Clear', 'Weather.Location': 'Fort Worth', 'System.FriendlyName': 'Original Kodi (preview)'};
         case 'Player.Open':
           playing = p.item.channelid ? Object.assign({channel: chans[p.item.channelid - 1].label}, {title: chans[p.item.channelid - 1].broadcastnow.title})
