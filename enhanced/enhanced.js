@@ -47,6 +47,7 @@
     {id: 'shows', label: 'TV Shows', sub: 'Series, episodes', go: '#browse/shows'},
     {id: 'channels', label: 'TV Channels', sub: 'Live TV, guide', go: '#channels'},
     {id: 'streaming', label: 'Streaming', sub: 'Your services', go: '#browse/streaming'},
+    {id: 'games', label: 'Games', sub: 'Retro games', go: '#games'},
     {id: 'favorites', label: 'Favorites', sub: 'Your picks', go: '#favorites'},
     {id: 'search', label: 'Search', sub: 'Genres, library, streams', go: '#search'},
     {id: 'remote', label: 'Remote', sub: 'Control the TV', go: '#remote'},
@@ -1758,6 +1759,61 @@
     autofocus(head.querySelector('.back'));
   }
 
+  // ---------- Games (Kodi's built-in game player, libretro cores) ----------
+  // Game files live in one folder per system under GAMES_ROOT on the box (SMB share "Emulators").
+  const GAMES_ROOT = '/storage/emulators/roms/';
+  const GAME_SYSTEMS = {arcade: 'Arcade', nes: 'NES', snes: 'Super NES', genesis: 'Genesis', gb: 'Game Boy', gba: 'Game Boy Advance', ps1: 'PlayStation'};
+  async function renderGames(sub, token) {
+    sub = GAME_SYSTEMS[sub] ? sub : '';
+    const title = sub ? GAME_SYSTEMS[sub] : 'Games';
+    setHero(title, 'Loading…', '', '');
+    const {head} = pageHead(title, false);
+    const onTv = el('button', null, 'Open Games on the TV');
+    onTv.type = 'button';
+    onTv.addEventListener('click', () => rpc('GUI.ActivateWindow', {window: 'games'})
+      .then(() => toast('Games opened on the TV')).catch(e => toast(e.message, true)));
+    view.replaceChildren(head);
+    let files = [];
+    try {
+      const r = await rpc('Files.GetDirectory', {directory: GAMES_ROOT + (sub ? sub + '/' : ''), media: 'files'});
+      files = (r && r.files) || [];
+    } catch (e) {
+      if (token !== navToken) return;
+      setHero(title, 'Could not read the games folder: ' + e.message, '', '');
+      return;
+    }
+    if (token !== navToken) return;
+    const keys = el('div', 'keys');
+    keys.append(onTv);
+    const name = f => (f.label || '').replace(/\.[^.]+$/, '');
+    if (!sub) {
+      for (const [id, label] of Object.entries(GAME_SYSTEMS)) {
+        const n = files.find(f => f.filetype === 'directory' && f.label === id);
+        if (!n) continue;
+        const b = el('button', null, label);
+        b.type = 'button';
+        b.addEventListener('click', () => go('#games/' + id));
+        keys.append(b);
+      }
+    } else {
+      for (const f of files.filter(f => f.filetype !== 'directory' && !/\.(txt|md|nfo|jpg|png)$/i.test(f.label || ''))) {
+        const b = el('button', null, name(f));
+        b.type = 'button';
+        b.addEventListener('click', () => rpc('Player.Open', {item: {file: f.file}})
+          .then(() => toast('Starting ' + name(f) + ' on the TV')).catch(e => toast(e.message, true)));
+        keys.append(b);
+      }
+    }
+    const count = keys.children.length - 1;
+    setHero(title, sub ? (count ? plural(count, 'game') + '  •  plays on the TV with a controller' : 'No games here yet')
+      : 'Pick a system. Games play on the TV with a controller.', '', '');
+    const note = el('p', 'empty', sub && !count
+      ? 'Copy your own game files into the ' + sub + ' folder of the Emulators share on the Kodi box.'
+      : 'Add your own game files over the network: \\\\<kodi box>\\Emulators\\roms\\<system>.');
+    view.replaceChildren(head, keys, note);
+    autofocus(keys.children[1] || onTv);
+  }
+
   // ---------- Router ----------
   function go(hash, replace) {
     if (location.hash === hash) return route();
@@ -1788,6 +1844,7 @@
     if (name === 'adv') return renderAdvanced(arg, token);
     if (name === 'remote') return renderRemote();
     if (name === 'power') return renderPower();
+    if (name === 'games') return renderGames(arg, token);
     if (name === 'favorites') return renderFavorites(token, arg);
     if (name === 'logo' && rest[0]) return renderLogo(decodeURIComponent(rest[0]), decodeURIComponent(rest.slice(1).join('/')), token);
     return renderHome(token);

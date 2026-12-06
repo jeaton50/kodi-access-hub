@@ -132,6 +132,9 @@
   let paused = false;
   let pos = 0;
   function directory(path) {
+    if (path === '/storage/emulators/roms/') return ['arcade', 'nes', 'snes', 'genesis', 'gb', 'gba', 'ps1', 'bios'].map(d => ({label: d, file: path + d + '/', filetype: 'directory'}));
+    if (path === '/storage/emulators/roms/arcade/') return ['Your arcade game.zip'].map(f => ({label: f, file: path + f, filetype: 'file'}));
+    if (path.startsWith('/storage/emulators/roms/')) return [];
     if (/page=streaming/.test(path)) return services;
     if (/page=live-tv/.test(path)) return liveTv;
     if (/page=more-services/.test(path)) return moreServices;
