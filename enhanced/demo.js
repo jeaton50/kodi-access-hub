@@ -125,7 +125,7 @@
   const favs = [
     {title: 'Northern Lights (2008)', type: 'media', path: 'plugin://demo/movie/0', thumbnail: movies[0].art.poster},
     {title: 'Harbor Patrol', type: 'window', window: 'videos', windowparameter: 'plugin://demo/show/0', thumbnail: shows[0].art.poster},
-    {title: '55.3 MeTV+', type: 'media', path: 'pvr://channels/tv/All%20channels@-1/1@pvr.iptvsimple_553.pvr', thumbnail: ''},
+    {title: '4.3 Heroes', type: 'media', path: 'pvr://channels/tv/All%20channels@-1/1@pvr.iptvsimple_1005.pvr', thumbnail: ''},
     {title: 'TV Mix', type: 'script', path: '/storage/.kodi/addons/plugin.video.tv.mix/channel_action.py', thumbnail: ''}
   ];
   let playing = null;
@@ -168,7 +168,7 @@
           if (p.limits) files = files.slice(p.limits.start, p.limits.end);
           return {files: files.map(f => Object.assign({}, f))};
         }
-        case 'PVR.GetChannels': return {channels: p.limits ? chans.slice(p.limits.start, p.limits.end) : chans};
+        case 'PVR.GetChannels': { const withIds = chans.map(c => Object.assign({uniqueid: 1000 + c.channelid, clientid: 2}, c)); return {channels: p.limits ? withIds.slice(p.limits.start, p.limits.end) : withIds}; }
         case 'XBMC.GetInfoLabels': return {'Weather.Temperature': '41°F', 'Weather.Conditions': 'Clear', 'Weather.Location': 'Fort Worth', 'System.FriendlyName': 'Original Kodi (preview)'};
         case 'Player.Open':
           playing = p.item.channelid ? Object.assign({channel: chans[p.item.channelid - 1].label}, {title: chans[p.item.channelid - 1].broadcastnow.title})

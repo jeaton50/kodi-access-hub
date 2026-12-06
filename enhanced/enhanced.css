@@ -321,3 +321,4 @@ a { color: inherit; }
 .adv-section { margin-bottom: 26px; }
 .adv-section .grid { margin-top: 10px; }
 @media (max-width: 700px) { .adv-group.more .view-pick { flex: 1 1 140px; justify-content: space-between; } }
+.tile.wide .prog { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--accent); }

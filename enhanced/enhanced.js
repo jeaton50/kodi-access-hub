@@ -54,7 +54,7 @@
   ];
   const FILE_PROPS = ['title', 'art', 'thumbnail', 'fanart', 'file', 'plot', 'year', 'genre', 'runtime', 'rating', 'mpaa',
     'showtitle', 'season', 'episode', 'resume', 'playcount'];
-  const CHANNEL_PROPS = ['thumbnail', 'channelnumber', 'broadcastnow', 'broadcastnext', 'lastplayed', 'hidden', 'locked'];
+  const CHANNEL_PROPS = ['uniqueid', 'clientid', 'thumbnail', 'channelnumber', 'broadcastnow', 'broadcastnext', 'lastplayed', 'hidden', 'locked'];
   const KODI_PORT = '8080';
   const DEVICES = {la: '100.101.134.87', original: '100.120.53.67'};
 
@@ -704,6 +704,11 @@
       $('sheet-title').textContent = it.title;
       $('sheet-meta').textContent = it.__spec.type === 'media' ? 'Favorite  •  plays on the TV' : 'Favorite  •  opens on the TV';
       $('sheet-plot').textContent = '';
+      if (it.__now) {
+        const n = it.__now.broadcastnow || {}, nx = it.__now.broadcastnext || {};
+        $('sheet-meta').textContent = [n.title ? 'Now: ' + n.title : 'No guide info', nx.title ? 'Next: ' + nx.title : ''].filter(Boolean).join('   ');
+        $('sheet-plot').textContent = n.plot || '';
+      }
       artBox.style.backgroundSize = 'contain';
       add(it.__spec.type === 'media' ? 'Play on TV' : 'Open on TV', () => openFavorite(it));
     } else if (it.__tvOnly || isLauncher(it)) {
@@ -1013,7 +1018,16 @@
     };
     more.addEventListener('click', renderMore);
     view.append(more);
+    // Endless scroll: the next batch loads as the bottom of the list comes near, no tapping needed.
+    const nearBottom = () => !more.hidden && token === navToken && more.isConnected && more.getBoundingClientRect().top < window.innerHeight + 900;
+    const topUp = () => { let guard = 0; while (nearBottom() && guard++ < 10) renderMore(); };
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver(es => { if (!more.isConnected || token !== navToken) return io.disconnect(); if (es.some(e => e.isIntersecting)) topUp(); }, {rootMargin: '0px 0px 900px 0px'});
+      io.observe(more);
+    }
+    window.addEventListener('scroll', function onScroll() { if (token !== navToken) return window.removeEventListener('scroll', onScroll); topUp(); }, {passive: true});
     renderMore();
+    requestAnimationFrame(topUp);
     showPickState();
     let filterTimer;
     filter.addEventListener('input', () => {
@@ -1025,6 +1039,7 @@
         grid.replaceChildren();
         if (!matches.length) grid.append(el('p', 'empty', 'No channels match.'));
         renderMore();
+        requestAnimationFrame(topUp);
       }, 200);
     });
   }
@@ -1459,6 +1474,47 @@
     autofocus(padBox.querySelector('.ok'));
   }
 
+  // ---------- What's on now, for channel favorites ----------
+  // A channel favorite's path ends in <instance>@<addon>_<uniqueid>.pvr; match it to the guide's channel.
+  async function channelForFavorites() {
+    const [list, clients] = await Promise.all([channels(), pvrClients ? Promise.resolve(null) : rpc('PVR.GetClients')]);
+    if (clients) pvrClients = Object.fromEntries(((clients && clients.clients) || []).map(c => [c.clientid, c]));
+    const byKey = new Map(), byName = new Map();
+    for (const c of list) {
+      const cl = pvrClients[c.clientid];
+      if (cl && c.uniqueid != null) byKey.set((cl.instanceid != null ? cl.instanceid : cl.clientid) + '@' + cl.addonid + '_' + c.uniqueid, c);
+      if (!byName.has(c.label)) byName.set(c.label, c);
+    }
+    return f => {
+      const m = /\/(\d+)@([\w.]+)_(-?\d+)\.pvr$/.exec(f.path || '');
+      return (m && byKey.get(m[1] + '@' + m[2] + '_' + m[3])) || byName.get(f.title) || null;
+    };
+  }
+  const nowLine = c => { const n = c && c.broadcastnow; return n && n.title ? 'Now: ' + n.title : c ? 'No guide info' : ''; };
+  async function showNowOnFavorites(tiles, token) {
+    let find;
+    try { find = await channelForFavorites(); } catch { return; }
+    if (token !== navToken) return;
+    for (const t of tiles) {
+      const c = find(t.it.__spec);
+      t.it.__now = c;
+      let line = t.node.querySelector('.t2');
+      if (!line) { line = el('div', 't2'); t.node.append(line); }
+      line.textContent = nowLine(c);
+      const n = c && c.broadcastnow, nx = c && c.broadcastnext;
+      t.node.title = [nowLine(c), nx && nx.title ? 'Next: ' + nx.title : ''].filter(Boolean).join('  •  ');
+      const a = t.node.querySelector('.art');
+      a.style.position = 'relative';
+      let bar = a.querySelector('.prog');
+      if (n && n.progresspercentage > 0) {
+        if (!bar) { bar = el('div', 'prog'); a.append(bar); }
+        bar.style.width = n.progresspercentage + '%';
+      } else if (bar) bar.remove();
+    }
+    // Keep it current while this page is open.
+    setTimeout(() => { if (token === navToken) { channelsCache = null; showNowOnFavorites(tiles, token); } }, 60000);
+  }
+
   // ---------- Sort and tile size, remembered per page in this browser ----------
   const SIZES = [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']];
   // "55.4 MeTV+" -> 55.004; titles without a leading number sort after the numbered ones.
@@ -1604,6 +1660,7 @@
     const vc = viewControls('fav-' + groupId, FAV_SORTS, grid, sortTiles);
     if (list.length) head.append(vc.box);
     sortTiles(vc.state.sort);
+    if (groupId === 'channels' && list.length) showNowOnFavorites(tiles, token);
     setHero(title, list.length ? plural(list.length, 'favorite') + '  •  the same list as the TV' : 'None yet', '', '');
     if (!list.length) grid.append(el('p', 'empty', group.none));
     filter.addEventListener('input', () => {
