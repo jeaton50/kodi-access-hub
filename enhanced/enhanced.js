@@ -967,9 +967,24 @@
       return;
     }
     if (token !== navToken) return;
-    items = list.map(c => Object.assign({__channel: true, __text: [c.label, (c.broadcastnow || {}).title, (c.broadcastnext || {}).title].join(' ').toLowerCase()}, c));
+    items = list.map((c, i) => Object.assign({__channel: true, __i: i, __text: [c.label, (c.broadcastnow || {}).title, (c.broadcastnext || {}).title].join(' ').toLowerCase()}, c));
+    const CH_SORTS = [['guide', 'Guide order'], ['number', 'Channel number'], ['name', 'Name A–Z'], ['name-desc', 'Name Z–A'], ['recent', 'Recently watched'], ['favs', 'Favorites first']];
+    const sortItems = how => {
+      const num = c => { const n = parseFloat(c.channelnumber); return isFinite(n) && n > 0 ? n : leadNumber(c.label); };
+      const cmp = {
+        number: (a, b) => (num(a) - num(b)) || byName(a.label, b.label),
+        name: (a, b) => byName(a.label, b.label),
+        'name-desc': (a, b) => byName(b.label, a.label),
+        recent: (a, b) => String(b.lastplayed || '').localeCompare(String(a.lastplayed || '')) || a.__i - b.__i,
+        favs: (a, b) => (favNames.has(b.label) - favNames.has(a.label)) || a.__i - b.__i
+      }[how] || ((a, b) => a.__i - b.__i);
+      items.sort(cmp);
+    };
+    const vc = viewControls('channels', CH_SORTS, grid, how => { sortItems(how); filter.dispatchEvent(new Event('input')); });
+    head.insertBefore(vc.box, pick);
     await loadFavNames().catch(() => {});
     if (token !== navToken) return;
+    sortItems(vc.state.sort);
     // Render in pages: a box can carry thousands of channels.
     const PAGE = 120;
     let matches = items;
@@ -1149,6 +1164,36 @@
     autofocus(padBox.querySelector('.ok'));
   }
 
+  // ---------- Sort and tile size, remembered per page in this browser ----------
+  const SIZES = [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']];
+  // "55.4 MeTV+" -> 55.004; titles without a leading number sort after the numbered ones.
+  const leadNumber = t => { const m = /^\s*(\d+)(?:[.\-](\d+))?\b/.exec(t || ''); return m ? +m[1] + (m[2] ? +m[2] / 1000 : 0) : Infinity; };
+  const byName = (a, b) => a.localeCompare(b, undefined, {sensitivity: 'base', numeric: true});
+  function viewControls(key, sorts, grid, onSort) {
+    const store = 'jmb-view:' + key;
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(store) || '{}') || {}; } catch { saved = {}; }
+    const state = {sort: sorts.some(o => o[0] === saved.sort) ? saved.sort : sorts[0][0], size: SIZES.some(o => o[0] === saved.size) ? saved.size : 'm'};
+    const box = el('div', 'view-controls');
+    const pick = (label, options, value, change) => {
+      const wrap = el('label', 'view-pick');
+      wrap.append(el('span', null, label));
+      const sel = el('select');
+      sel.setAttribute('aria-label', label);
+      for (const [v, text] of options) { const o = el('option', null, text); o.value = v; sel.append(o); }
+      sel.value = value;
+      sel.addEventListener('change', () => change(sel.value));
+      wrap.append(sel);
+      box.append(wrap);
+    };
+    const save = () => { try { localStorage.setItem(store, JSON.stringify(state)); } catch { /* storage blocked */ } };
+    const applySize = () => { for (const [v] of SIZES) grid.classList.toggle('size-' + v, state.size === v); };
+    pick('Sort', sorts, state.sort, v => { state.sort = v; save(); onSort(v); });
+    pick('Size', SIZES, state.size, v => { state.size = v; save(); applySize(); });
+    applySize();
+    return {box, state};
+  }
+
   // Favorites are split into two groups: live TV channels, and everything else.
   const isChannelFav = f => /^pvr:\/\//.test(f.path || '') || /^pvr:\/\//.test(f.windowparameter || '') || /^(tvchannels|tvguide)$/i.test(f.window || '');
   const FAV_GROUPS = {
@@ -1250,8 +1295,20 @@
         setHero(title, 'Tap a favorite to remove it  •  ' + plural(list.length, 'favorite') + ' left', '', '');
       } catch (e) { node.disabled = false; toast('Could not remove it: ' + e.message, true); }
     };
-    const tiles = list.map(favItem).map(it => { const node = tile(it, 'wide', () => onFav(it, node)); node.querySelector('.art').append(el('span', 'rm-x', '✕')); return {it, node}; });
-    grid.replaceChildren(...tiles.map(t => t.node));
+    const tiles = list.map(favItem).map((it, i) => { const node = tile(it, 'wide', () => onFav(it, node)); node.querySelector('.art').append(el('span', 'rm-x', '✕')); return {it, node, i}; });
+    const FAV_SORTS = [['saved', 'TV order'], ['name', 'Name A–Z'], ['name-desc', 'Name Z–A']];
+    if (groupId === 'channels') FAV_SORTS.push(['number', 'Channel number']);
+    const sortTiles = how => {
+      const order = tiles.slice();
+      if (how === 'name') order.sort((a, b) => byName(a.it.title, b.it.title));
+      else if (how === 'name-desc') order.sort((a, b) => byName(b.it.title, a.it.title));
+      else if (how === 'number') order.sort((a, b) => (leadNumber(a.it.title) - leadNumber(b.it.title)) || byName(a.it.title, b.it.title));
+      else order.sort((a, b) => a.i - b.i);
+      grid.replaceChildren(...order.map(t => t.node));
+    };
+    const vc = viewControls('fav-' + groupId, FAV_SORTS, grid, sortTiles);
+    if (list.length) head.append(vc.box);
+    sortTiles(vc.state.sort);
     setHero(title, list.length ? plural(list.length, 'favorite') + '  •  the same list as the TV' : 'None yet', '', '');
     if (!list.length) grid.append(el('p', 'empty', group.none));
     filter.addEventListener('input', () => {
