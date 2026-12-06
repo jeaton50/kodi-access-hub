@@ -52,7 +52,7 @@
     {id: 'remote', label: 'Remote', sub: 'Control the TV', go: '#remote'},
     {id: 'power', label: 'Power', sub: 'Shut down safely', go: '#power'}
   ];
-  const FILE_PROPS = ['title', 'art', 'thumbnail', 'fanart', 'file', 'plot', 'year', 'genre', 'runtime', 'rating',
+  const FILE_PROPS = ['title', 'art', 'thumbnail', 'fanart', 'file', 'plot', 'year', 'genre', 'runtime', 'rating', 'mpaa',
     'showtitle', 'season', 'episode', 'resume', 'playcount'];
   const CHANNEL_PROPS = ['thumbnail', 'channelnumber', 'broadcastnow', 'broadcastnext', 'lastplayed', 'hidden', 'locked'];
   const KODI_PORT = '8080';
@@ -1154,9 +1154,15 @@
     const sort = ADV_SORTS.find(s => s[0] === f.sort);
     const e = encodeURIComponent;
     const q = [];
-    if (f.q) q.push('SearchTerm=' + e(f.q));
+    // JellyCon unquotes the address once more before asking Jellyfin, so a "&" or "#" in a value would split the query.
+    if (f.q) q.push('SearchTerm=' + e(f.q.replace(/[&#?=+%]/g, ' ').replace(/\s+/g, ' ').trim()));
     q.push('IncludeItemTypes=' + k.type, 'Recursive=True', 'IsMissing=False');
-    if (f.genres.length) q.push('Genres=' + f.genres.map(e).join('%7C'));
+    // Genres by id where known ("Action & Adventure" can't travel by name, see above).
+    if (f.genres.length) {
+      const ids = f.genres.map(g => genreIds[g]);
+      if (ids.every(Boolean)) q.push('GenreIds=' + ids.join('%2C'));
+      else q.push('Genres=' + f.genres.map(g => e(g.replace(/[&#?=+%]/g, ' '))).join('%7C'));
+    }
     if (f.from || f.to) {
       const a = f.from || 1900, b = f.to || thisYear + 1;
       const years = [];
@@ -1164,23 +1170,30 @@
       q.push('Years=' + years.join('%2C'));
     }
     if (f.rating) q.push('MinCommunityRating=' + f.rating);
-    if (f.age) {
-      const upto = ADV_AGES.slice(1, ADV_AGES.findIndex(a => a[0] === f.age) + 1).flatMap(a => a[2]);
-      q.push('OfficialRatings=' + upto.map(e).join('%7C'));
-    }
     if (f.seen) q.push('IsPlayed=' + (f.seen === 'yes' ? 'True' : 'False'));
     if (f.fav) q.push('IsFavorite=True');
     q.push('SortBy=' + sort[2] + (sort[2] === 'SortName' || sort[2] === 'Random' ? '' : '%2CSortName'), 'SortOrder=' + sort[3],
-      'Limit=' + (f.all && f.genres.length > 1 ? 400 : ADV_LIMIT), 'Fields=' + decodeURIComponent(FIELDS), 'ImageTypeLimit=1', 'format=json');
+      'Limit=' + ((f.all && f.genres.length > 1) || f.age ? 400 : ADV_LIMIT), 'Fields=' + decodeURIComponent(FIELDS), 'ImageTypeLimit=1', 'format=json');
     return JC + 'url=' + e('/Users/{userid}/Items?' + q.join('&')) + '&mode=GET_CONTENT&media_type=' + k.media;
   }
   const GENRES_PATH = JC + 'url=' + encodeURIComponent('/Genres?IncludeItemTypes=Movie%2CSeries&Recursive=True&SortBy=SortName&format=json') + '&mode=GET_CONTENT&media_type=movies';
-  async function libraryGenres(fresh) {
-    const cached = cacheGet(GENRES_PATH);
-    if (cached && !fresh) return cached;
-    const names = [...new Set((await queued(() => directory(GENRES_PATH))).map(g => clean(g.label)).filter(Boolean))].sort(byName);
-    cachePut(GENRES_PATH, names);
-    return names;
+  // Genre name -> Jellyfin id, from the /Genres list (each item's file is …?item_id=<id>&mode=PLAY).
+  const genreIds = {};
+  function learnGenres(list) {
+    const names = [];
+    for (const g of list || []) {
+      const name = typeof g === 'string' ? g : g.name;
+      if (!name) continue;
+      names.push(name);
+      if (g.id) genreIds[name] = g.id;
+    }
+    return [...new Set(names)].sort(byName);
+  }
+  async function libraryGenres() {
+    const list = (await queued(() => directory(GENRES_PATH))).map(g => ({name: clean(g.label), id: (/[?&]item_id=([0-9a-f]{32})/i.exec(g.file || '') || [])[1] || ''}))
+      .filter(g => g.name);
+    cachePut(GENRES_PATH, list);
+    return learnGenres(list);
   }
   function advSummary(f) {
     const bits = [];
@@ -1268,9 +1281,10 @@
         : f.genres.length > 1 ? (f.all ? 'Shows titles that have every picked genre.' : 'Shows titles that have any picked genre.') : '';
     };
     clearGenres.addEventListener('click', () => { f.genres = []; for (const c of genreChips.querySelectorAll('.chip')) c.setAttribute('aria-pressed', 'false'); showGenreNote(); });
-    paintGenres(cacheGet(GENRES_PATH) || []);
+    paintGenres(learnGenres(cacheGet(GENRES_PATH)));
     showGenreNote();
-    libraryGenres(true).then(names => { if (token === navToken) paintGenres(names); })
+    const genresReady = libraryGenres();
+    genresReady.then(names => { if (token === navToken) paintGenres(names); })
       .catch(() => { if (token === navToken && !genreChips.querySelector('.chip')) genreChips.replaceChildren(el('p', 'empty', 'Could not load genres from Jellyfin.')); });
 
     // Year, rating, age rating, watched, sort
@@ -1334,6 +1348,9 @@
     // Results first on a phone; the filters stay above to change.
     const summary = advSummary(f);
     setHero('Advanced search', 'Searching…  •  ' + summary, '', '');
+    if (f.genres.length && !f.genres.every(g => genreIds[g])) await genresReady.catch(() => null);
+    if (token !== navToken) return;
+    const ages = f.age ? new Set(ADV_AGES.slice(1, ADV_AGES.findIndex(a => a[0] === f.age) + 1).flatMap(a => a[2])) : null;
     const kinds = f.type === 'all' ? ['movie', 'show'] : [f.type];
     let total = 0, capped = false;
     const jobs = kinds.map(kind => {
@@ -1349,11 +1366,13 @@
       results.append(s);
       return queued(() => token === navToken ? directory(advPath(kind, f)) : Promise.resolve(null)).then(items => {
         if (!items || token !== navToken) return;
+        // Age ratings are checked here: Jellyfin's own filter was unreliable for shows (2026-12 test).
+        if (ages) items = items.filter(it => ages.has(String(it.mpaa || '').trim().toUpperCase()));
         if (f.all && f.genres.length > 1) {
           const want = f.genres.map(g => g.toLowerCase());
           items = items.filter(it => { const have = (Array.isArray(it.genre) ? it.genre : [it.genre]).map(g => String(g || '').toLowerCase()); return want.every(g => have.includes(g)); });
-          if (items.length > ADV_LIMIT) items = items.slice(0, ADV_LIMIT);
         }
+        if (items.length > ADV_LIMIT) items = items.slice(0, ADV_LIMIT);
         if (items.length >= ADV_LIMIT) capped = true;
         total += items.length;
         count.textContent = items.length ? plural(items.length, 'item') + (items.length >= ADV_LIMIT ? ' (first ' + ADV_LIMIT + ')' : '') : '';
