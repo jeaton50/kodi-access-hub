@@ -884,6 +884,13 @@
     const grid = el('div', 'grid');
     grid.dataset.nav = 'grid';
     const tools = folderTools(path, tvPath, title);
+    const advType = path === LIBRARY.movies ? 'movie' : path === LIBRARY.shows ? 'show' : '';
+    if (advType) {
+      const b = el('button', 'action secondary', 'Genre, year, rating…');
+      b.type = 'button';
+      b.addEventListener('click', () => go('#adv/type=' + advType));
+      head.append(b);
+    }
     view.replaceChildren(...[head, tools, grid].filter(Boolean));
     autofocus(head.querySelector('.back'));
     // An add-on that asks a question (a login, a choice) waits on the TV until someone answers it there.
@@ -1036,7 +1043,10 @@
     submit.type = 'submit';
     const streams = el('button', 'action secondary', 'Find streams in Jacktook');
     streams.type = 'button';
-    form.append(input, submit, streams);
+    const adv = el('button', 'action secondary', 'Advanced search: genre, year…');
+    adv.type = 'button';
+    adv.addEventListener('click', () => { const q = input.value.trim(); go('#adv/' + (q ? 'q=' + encodeURIComponent(q) : '')); });
+    form.append(input, submit, streams, adv);
     form.addEventListener('submit', e => {
       e.preventDefault();
       const q = input.value.trim().slice(0, 120);
@@ -1089,6 +1099,272 @@
     }).catch(() => tv.s.remove()));
     await Promise.all(jobs);
     if (token === navToken) setHero('Search: ' + query, total ? total + ' results' : 'Nothing found. Try Find streams in Jacktook.', '', '');
+  }
+
+  // ---------- Advanced search: filter the Jellyfin library by words, genre, year, rating, age rating and more ----------
+  // Every filter is a Jellyfin Items query, listed by JellyCon (GET_CONTENT) like the rows above. The settings live in the
+  // address (#adv/type=movie&g=Comedy|Horror…), so a search can be bookmarked, and the last one is kept in this browser.
+  const ADV_KINDS = {
+    movie: {title: 'Movies', type: 'Movie', media: 'movies', style: 'poster'},
+    show: {title: 'TV shows', type: 'Series', media: 'tvshows', style: 'poster'},
+    episode: {title: 'Episodes', type: 'Episode', media: 'episodes', style: 'episode'}
+  };
+  const ADV_TYPES = [['all', 'Movies + shows'], ['movie', 'Movies'], ['show', 'TV shows'], ['episode', 'Episodes']];
+  const ADV_SORTS = [['name', 'Name A-Z', 'SortName', 'Ascending'], ['new', 'Newest first', 'ProductionYear', 'Descending'],
+    ['old', 'Oldest first', 'ProductionYear', 'Ascending'], ['rating', 'Highest rated', 'CommunityRating', 'Descending'],
+    ['added', 'Recently added', 'DateCreated', 'Descending'], ['random', 'Random', 'Random', 'Ascending']];
+  const ADV_RATINGS = [['', 'Any'], ['5', '5+'], ['6', '6+'], ['7', '7+'], ['8', '8+']];
+  // Age ratings, each level includes the ones before it.
+  const ADV_AGES = [['', 'Any', []], ['kids', 'Kids (G, TV-Y, TV-G)', ['G', 'TV-Y', 'TV-Y7', 'TV-Y7-FV', 'TV-G']],
+    ['family', 'Family (up to PG)', ['PG', 'TV-PG']], ['teen', 'Teens (up to PG-13)', ['PG-13', 'TV-14']]];
+  const ADV_SEEN = [['', 'Any'], ['no', 'Not watched'], ['yes', 'Watched']];
+  const ADV_LIMIT = 120;
+  const thisYear = new Date().getFullYear();
+  function advRead(arg) {
+    const p = new URLSearchParams(arg || '');
+    const year = v => { const n = parseInt(v, 10); return n >= 1900 && n <= thisYear + 1 ? n : ''; };
+    const one = (list, v) => list.some(o => o[0] === v) ? v : list[0][0];
+    return {
+      q: (p.get('q') || '').slice(0, 120), type: one(ADV_TYPES, p.get('type') || ''),
+      genres: (p.get('g') || '').split('|').map(s => s.trim()).filter(Boolean).slice(0, 12), all: p.get('gm') === 'all',
+      from: year(p.get('from')), to: year(p.get('to')), rating: one(ADV_RATINGS, p.get('r') || ''),
+      age: one(ADV_AGES, p.get('age') || ''), seen: one(ADV_SEEN, p.get('seen') || ''), fav: p.get('fav') === '1',
+      sort: one(ADV_SORTS, p.get('sort') || '')
+    };
+  }
+  function advWrite(f) {
+    const p = new URLSearchParams();
+    if (f.q) p.set('q', f.q);
+    if (f.type !== 'all') p.set('type', f.type);
+    if (f.genres.length) p.set('g', f.genres.join('|'));
+    if (f.all && f.genres.length > 1) p.set('gm', 'all');
+    if (f.from) p.set('from', f.from);
+    if (f.to) p.set('to', f.to);
+    if (f.rating) p.set('r', f.rating);
+    if (f.age) p.set('age', f.age);
+    if (f.seen) p.set('seen', f.seen);
+    if (f.fav) p.set('fav', '1');
+    if (f.sort !== 'name') p.set('sort', f.sort);
+    return p.toString();
+  }
+  const advEmpty = f => !f.q && !f.genres.length && !f.from && !f.to && !f.rating && !f.age && !f.seen && !f.fav;
+  // One Jellyfin query for one kind. Values are encoded once here and once more with the whole address, as JellyCon expects.
+  function advPath(kind, f) {
+    const k = ADV_KINDS[kind];
+    const sort = ADV_SORTS.find(s => s[0] === f.sort);
+    const e = encodeURIComponent;
+    const q = [];
+    if (f.q) q.push('SearchTerm=' + e(f.q));
+    q.push('IncludeItemTypes=' + k.type, 'Recursive=True', 'IsMissing=False');
+    if (f.genres.length) q.push('Genres=' + f.genres.map(e).join('%7C'));
+    if (f.from || f.to) {
+      const a = f.from || 1900, b = f.to || thisYear + 1;
+      const years = [];
+      for (let y = Math.min(a, b); y <= Math.max(a, b); y++) years.push(y);
+      q.push('Years=' + years.join('%2C'));
+    }
+    if (f.rating) q.push('MinCommunityRating=' + f.rating);
+    if (f.age) {
+      const upto = ADV_AGES.slice(1, ADV_AGES.findIndex(a => a[0] === f.age) + 1).flatMap(a => a[2]);
+      q.push('OfficialRatings=' + upto.map(e).join('%7C'));
+    }
+    if (f.seen) q.push('IsPlayed=' + (f.seen === 'yes' ? 'True' : 'False'));
+    if (f.fav) q.push('IsFavorite=True');
+    q.push('SortBy=' + sort[2] + (sort[2] === 'SortName' || sort[2] === 'Random' ? '' : '%2CSortName'), 'SortOrder=' + sort[3],
+      'Limit=' + (f.all && f.genres.length > 1 ? 400 : ADV_LIMIT), 'Fields=' + decodeURIComponent(FIELDS), 'ImageTypeLimit=1', 'format=json');
+    return JC + 'url=' + e('/Users/{userid}/Items?' + q.join('&')) + '&mode=GET_CONTENT&media_type=' + k.media;
+  }
+  const GENRES_PATH = JC + 'url=' + encodeURIComponent('/Genres?IncludeItemTypes=Movie%2CSeries&Recursive=True&SortBy=SortName&format=json') + '&mode=GET_CONTENT&media_type=movies';
+  async function libraryGenres(fresh) {
+    const cached = cacheGet(GENRES_PATH);
+    if (cached && !fresh) return cached;
+    const names = [...new Set((await queued(() => directory(GENRES_PATH))).map(g => clean(g.label)).filter(Boolean))].sort(byName);
+    cachePut(GENRES_PATH, names);
+    return names;
+  }
+  function advSummary(f) {
+    const bits = [];
+    if (f.q) bits.push('“' + f.q + '”');
+    if (f.genres.length) bits.push(f.genres.join(f.all ? ' + ' : ' or '));
+    if (f.from || f.to) bits.push(f.from && f.to ? (f.from === f.to ? f.from : f.from + '–' + f.to) : f.from ? f.from + ' or later' : f.to + ' or earlier');
+    if (f.rating) bits.push('★ ' + f.rating + '+');
+    if (f.age) bits.push(ADV_AGES.find(a => a[0] === f.age)[1].replace(/ \(.*/, ''));
+    if (f.seen) bits.push(f.seen === 'yes' ? 'watched' : 'not watched');
+    if (f.fav) bits.push('favorites');
+    return bits.join('  •  ');
+  }
+
+  async function renderAdvanced(arg, token) {
+    let saved = null;
+    if (!arg) { try { saved = localStorage.getItem('jmb-adv'); } catch { /* storage blocked */ } }
+    const f = advRead(arg || saved || '');
+    const run = !!arg && !advEmpty(f);
+    setHero('Advanced search', 'Find movies and shows in your library by genre, year, rating and more', '', '');
+    const {head} = pageHead('Advanced search', false);
+    const quick = el('button', 'action secondary', 'Quick search');
+    quick.type = 'button';
+    quick.addEventListener('click', () => go('#search' + (f.q ? '/' + encodeURIComponent(f.q) : '')));
+    head.append(quick);
+
+    const form = el('form', 'adv-form');
+    form.setAttribute('role', 'search');
+    const words = el('div', 'search-box');
+    const input = el('input');
+    input.type = 'search';
+    input.placeholder = 'Words in the title (optional)';
+    input.setAttribute('aria-label', 'Words in the title');
+    input.value = f.q;
+    words.append(input);
+    const group = (label, cls) => {
+      const g = el('fieldset', 'adv-group' + (cls ? ' ' + cls : ''));
+      g.append(el('legend', null, label));
+      form.append(g);
+      return g;
+    };
+    const chip = (text, on, click) => {
+      const b = el('button', 'chip', text);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(!!on));
+      b.addEventListener('click', click);
+      return b;
+    };
+    form.append(words);
+
+    // What to look for
+    const typeBox = group('Look for');
+    const typeChips = ADV_TYPES.map(([v, text]) => {
+      const b = chip(text, f.type === v, () => { f.type = v; for (const c of typeChips) c.setAttribute('aria-pressed', String(c.__v === f.type)); showGenreNote(); });
+      b.__v = v;
+      return b;
+    });
+    typeBox.append(...typeChips);
+
+    // Genres from your library
+    const genreBox = group('Genres', 'genres');
+    const genreChips = el('div', 'chips');
+    const genreTools = el('div', 'chip-tools');
+    const modeAny = chip('Any of these', !f.all, () => setMode(false));
+    const modeAll = chip('All of these', f.all, () => setMode(true));
+    const clearGenres = el('button', 'action secondary small', 'Clear genres');
+    clearGenres.type = 'button';
+    const note = el('p', 'adv-note');
+    genreTools.append(modeAny, modeAll, clearGenres);
+    genreBox.append(genreChips, genreTools, note);
+    const setMode = all => { f.all = all; modeAny.setAttribute('aria-pressed', String(!all)); modeAll.setAttribute('aria-pressed', String(all)); };
+    const paintGenres = names => {
+      const list = [...new Set(names.concat(f.genres))].sort(byName);
+      genreChips.replaceChildren(...list.map(name => {
+        const b = chip(name, f.genres.includes(name), () => {
+          f.genres = f.genres.includes(name) ? f.genres.filter(x => x !== name) : f.genres.concat(name);
+          b.setAttribute('aria-pressed', String(f.genres.includes(name)));
+          showGenreNote();
+        });
+        return b;
+      }));
+      if (!list.length) genreChips.append(el('p', 'empty', 'Loading genres…'));
+    };
+    const showGenreNote = () => {
+      note.textContent = f.genres.length && f.type === 'episode' ? 'Episodes usually have no genres of their own; pick TV shows to search by genre.'
+        : f.genres.length > 1 ? (f.all ? 'Shows titles that have every picked genre.' : 'Shows titles that have any picked genre.') : '';
+    };
+    clearGenres.addEventListener('click', () => { f.genres = []; for (const c of genreChips.querySelectorAll('.chip')) c.setAttribute('aria-pressed', 'false'); showGenreNote(); });
+    paintGenres(cacheGet(GENRES_PATH) || []);
+    showGenreNote();
+    libraryGenres(true).then(names => { if (token === navToken) paintGenres(names); })
+      .catch(() => { if (token === navToken && !genreChips.querySelector('.chip')) genreChips.replaceChildren(el('p', 'empty', 'Could not load genres from Jellyfin.')); });
+
+    // Year, rating, age rating, watched, sort
+    const more = group('More filters', 'more');
+    const pick = (label, options, value, change) => {
+      const wrap = el('label', 'view-pick');
+      wrap.append(el('span', null, label));
+      const sel = el('select');
+      sel.setAttribute('aria-label', label);
+      for (const [v, text] of options) { const o = el('option', null, text); o.value = v; sel.append(o); }
+      sel.value = String(value);
+      sel.addEventListener('change', () => change(sel.value));
+      wrap.append(sel);
+      more.append(wrap);
+      return sel;
+    };
+    const yearOptions = first => {
+      const out = [['', first]];
+      for (let y = thisYear + 1; y >= 1920; y--) out.push([String(y), String(y)]);
+      return out;
+    };
+    const fromSel = pick('From year', yearOptions('Any'), f.from, v => { f.from = v ? +v : ''; });
+    const toSel = pick('To year', yearOptions('Any'), f.to, v => { f.to = v ? +v : ''; });
+    const decades = el('div', 'chips decades');
+    for (const d of [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020]) {
+      decades.append(chip(d + 's', false, () => { f.from = d; f.to = Math.min(d + 9, thisYear + 1); fromSel.value = String(f.from); toSel.value = String(f.to); }));
+    }
+    more.append(decades);
+    pick('Rating', ADV_RATINGS, f.rating, v => { f.rating = v; });
+    pick('Age rating', ADV_AGES.map(a => [a[0], a[1]]), f.age, v => { f.age = v; });
+    pick('Watched', ADV_SEEN, f.seen, v => { f.seen = v; });
+    pick('Sort', ADV_SORTS.map(s => [s[0], s[1]]), f.sort, v => { f.sort = v; });
+    const favWrap = el('label', 'view-pick adv-check');
+    const fav = el('input');
+    fav.type = 'checkbox';
+    fav.checked = f.fav;
+    fav.addEventListener('change', () => { f.fav = fav.checked; });
+    favWrap.append(fav, el('span', null, 'Jellyfin favorites only'));
+    more.append(favWrap);
+
+    const buttons = el('div', 'adv-buttons');
+    const submit = el('button', 'action', 'Search');
+    submit.type = 'submit';
+    const reset = el('button', 'action secondary', 'Reset');
+    reset.type = 'button';
+    reset.addEventListener('click', () => { try { localStorage.removeItem('jmb-adv'); } catch { /* storage blocked */ } go('#adv/', true); });
+    buttons.append(submit, reset);
+    form.append(buttons);
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      f.q = input.value.trim().slice(0, 120);
+      if (advEmpty(f)) { toast('Pick a genre, a year or another filter first, or type some words.'); return; }
+      const s = advWrite(f);
+      try { localStorage.setItem('jmb-adv', s); } catch { /* storage blocked */ }
+      go('#adv/' + s, true);
+    });
+
+    const results = el('div', 'adv-results');
+    view.replaceChildren(head, form, results);
+    if (!run) { autofocus(input); return; }
+    // Results first on a phone; the filters stay above to change.
+    const summary = advSummary(f);
+    setHero('Advanced search', 'Searching…  •  ' + summary, '', '');
+    const kinds = f.type === 'all' ? ['movie', 'show'] : [f.type];
+    let total = 0, capped = false;
+    const jobs = kinds.map(kind => {
+      const k = ADV_KINDS[kind];
+      const s = el('section', 'row adv-section');
+      const h = el('div', 'row-head');
+      const count = el('span', 'count');
+      h.append(el('h2', null, k.title), count);
+      const grid = el('div', 'grid ' + k.style);
+      grid.dataset.nav = 'grid';
+      grid.append(el('p', 'empty', 'Searching…'));
+      s.append(h, grid);
+      results.append(s);
+      return queued(() => token === navToken ? directory(advPath(kind, f)) : Promise.resolve(null)).then(items => {
+        if (!items || token !== navToken) return;
+        if (f.all && f.genres.length > 1) {
+          const want = f.genres.map(g => g.toLowerCase());
+          items = items.filter(it => { const have = (Array.isArray(it.genre) ? it.genre : [it.genre]).map(g => String(g || '').toLowerCase()); return want.every(g => have.includes(g)); });
+          if (items.length > ADV_LIMIT) items = items.slice(0, ADV_LIMIT);
+        }
+        if (items.length >= ADV_LIMIT) capped = true;
+        total += items.length;
+        count.textContent = items.length ? plural(items.length, 'item') + (items.length >= ADV_LIMIT ? ' (first ' + ADV_LIMIT + ')' : '') : '';
+        if (!items.length) { grid.replaceChildren(el('p', 'empty', 'No matches.')); return; }
+        grid.replaceChildren(...items.map(it => tile(it, k.style, openItem)));
+      }).catch(e => { if (token === navToken) grid.replaceChildren(el('p', 'empty', 'Search unavailable: ' + e.message)); });
+    });
+    if (!tvStyle) results.scrollIntoView({block: 'start'});
+    await Promise.all(jobs);
+    if (token !== navToken) return;
+    setHero('Advanced search', (total ? plural(total, 'result') + (capped ? ' (narrow it down to see more)' : '') : 'Nothing matches. Try fewer filters.') + '  •  ' + summary, '', '');
   }
 
   // Search inside one streaming add-on, with the words typed on the phone.
@@ -1366,6 +1642,7 @@
     }
     if (name === 'channels') return renderChannels(token, arg === 'pick');
     if (name === 'search') return renderSearch(decodeURIComponent(arg || ''), token);
+    if (name === 'adv') return renderAdvanced(arg, token);
     if (name === 'remote') return renderRemote();
     if (name === 'power') return renderPower();
     if (name === 'favorites') return renderFavorites(token, arg);

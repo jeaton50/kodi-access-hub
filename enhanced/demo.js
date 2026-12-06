@@ -137,6 +137,7 @@
     if (/page=more-services/.test(path)) return moreServices;
     if (/page=custom-channels/.test(path)) return [svc('Three Stooges TV', JMB + 'custom-channels&go=0', 1)];
     if (!/jellycon|demo/.test(path)) { const r = addon(path); if (r) return r; }
+    if (/url=%2FGenres/.test(path)) return genres.map((g, i) => ({label: g, title: g, type: 'unknown', filetype: 'file', file: 'plugin://demo/genre/' + i}));
     const w = /type=([a-z_]+)/.exec(path);
     if (w && dirs[w[1]]) return dirs[w[1]]();
     const g = /Genres%3D([A-Za-z]+)/.exec(path);
