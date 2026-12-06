@@ -340,7 +340,10 @@
   // ---------- Station logos: search public logo collections and save the pick as the favorite's picture ----------
   // Kodi can't draw SVG, so only PNG/JPG pictures are offered.
   const logoNorm = s => String(s || '').toLowerCase().replace(/\+/g, 'plus').replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
-  const logoWords = s => String(s || '').toLowerCase().replace(/\+/g, ' plus').replace(/&/g, ' and ').split(/[^a-z0-9]+/).filter(w => w.length > 1);
+  const LOGO_STOP = new Set(['tv', 'channel', 'network', 'live', 'the']);
+  const logoWords = s => String(s || '').toLowerCase().replace(/\+/g, ' plus').replace(/&/g, ' and ').replace(/'/g, '').split(/[^a-z0-9]+/).filter(w => w.length > 1 && !LOGO_STOP.has(w));
+  // A shorter name to try when the full one finds nothing: "Conan O'Brien TV" -> "Conan O'Brien"
+  const looserName = q => q.split(/\s+/).filter(w => !LOGO_STOP.has(w.toLowerCase())).join(' ');
   // "55.4 MeTV+" -> "MeTV+", "Cinemax (United States) West (720p)" -> "Cinemax"
   const stationName = t => String(t || '').replace(/^\s*\d+(\.\d+)?\s+/, '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
     .replace(/\b(east|west|hd|sd|1080p|720p)\b/gi, ' ').replace(/\s+/g, ' ').trim() || String(t || '').trim();
@@ -359,7 +362,7 @@
       if (!nn || !qn) continue;
       let s = 0;
       if (nn === qn) s = 100;
-      else if (nn.startsWith(qn) || (qn.startsWith(nn) && nn.length >= 3)) s = 60;
+      else if (nn.startsWith(qn) || (qn.startsWith(nn) && nn.length >= 4 && nn.length >= qn.length * 0.6)) s = 60;
       else if (nn.includes(qn)) s = 40;
       else if (qw.length && qw.every(w => nn.includes(w))) s = 25;
       best = Math.max(best, s);
@@ -420,7 +423,7 @@
       '&gsrsearch=' + encodeURIComponent(q + ' logo') + '&prop=imageinfo&iiprop=url&iiurlwidth=500';
     const r = await getJson(url);
     const pages = Object.values((r.query || {}).pages || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
-    return pages.map(p => ({url: ((p.imageinfo || [])[0] || {}).thumburl, label: p.title.replace(/^File:/, '').replace(/\.[a-z]+$/i, ''), sub: 'Wikimedia Commons'}))
+    return pages.map(p => ({url: (((p.imageinfo || [])[0] || {}).thumburl || '').replace(/\?utm_[^#]*$/, ''), label: p.title.replace(/^File:/, '').replace(/\.[a-z]+$/i, ''), sub: 'Wikimedia Commons'}))
       .filter(x => rasterLogo(x.url));
   }
   const LOGO_SOURCES = [
@@ -429,12 +432,13 @@
     {title: 'Wikimedia Commons', run: searchCommons}
   ];
   // Kodi has no "edit favorite", so the favorite is removed and added back with the new picture.
-  // Channel favorites saved after it are re-added too, so the order on the TV stays the same.
+  // Favorites saved after it are re-added too, so the order on the TV stays the same
+  // (all but script shortcuts, which Kodi can't take back through the web).
   async function setFavoriteThumb(spec, url) {
     const all = await favorites(true);
     const i = all.findIndex(f => favKey(f) === favKey(spec));
     if (i < 0) throw new Error('That favorite is gone');
-    const redo = [all[i], ...all.slice(i + 1).filter(f => f.type === 'media' && isChannelFav(f))];
+    const redo = [all[i], ...all.slice(i + 1).filter(f => f.type === 'media' || (f.type === 'window' && f.windowparameter))];
     const params = f => { const p = {title: f.title, type: f.type}; for (const k of ['path', 'window', 'windowparameter', 'thumbnail']) if (f[k]) p[k] = f[k]; return p; };
     for (const f of redo) await rpc('Favourites.AddFavourite', params(f));
     const gone = await favorites(true);
@@ -516,7 +520,8 @@
       grid.append(el('p', 'empty', 'Searching…'));
       s.append(h, grid);
       view.append(s);
-      return src.run(q).then(items => {
+      const run = () => src.run(q).then(r => r.length || looserName(q) === q || !looserName(q) ? r : src.run(looserName(q)));
+      return run().then(items => {
         if (token !== navToken) return;
         const seen = new Set();
         items = items.filter(x => !seen.has(x.url) && seen.add(x.url));
