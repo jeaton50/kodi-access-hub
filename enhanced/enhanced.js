@@ -337,6 +337,212 @@
       if (f.type === 'media') setTimeout(pollNow, 1500);
     } catch (e) { toast('Could not open it on the TV: ' + e.message, true); }
   }
+  // ---------- Station logos: search public logo collections and save the pick as the favorite's picture ----------
+  // Kodi can't draw SVG, so only PNG/JPG pictures are offered.
+  const logoNorm = s => String(s || '').toLowerCase().replace(/\+/g, 'plus').replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+  const logoWords = s => String(s || '').toLowerCase().replace(/\+/g, ' plus').replace(/&/g, ' and ').split(/[^a-z0-9]+/).filter(w => w.length > 1);
+  // "55.4 MeTV+" -> "MeTV+", "Cinemax (United States) West (720p)" -> "Cinemax"
+  const stationName = t => String(t || '').replace(/^\s*\d+(\.\d+)?\s+/, '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/\b(east|west|hd|sd|1080p|720p)\b/gi, ' ').replace(/\s+/g, ' ').trim() || String(t || '').trim();
+  const rasterLogo = u => /^https?:\/\//.test(u || '') && !/\.svg(\?|#|$)/i.test(u);
+  let iptvLogoData = null, tvLogoTree = null;
+  async function getJson(url) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(new URL(url).host + ' answered ' + r.status);
+    return r.json();
+  }
+  function nameScore(q, names) {
+    const qn = logoNorm(q), qw = logoWords(q);
+    let best = 0;
+    for (const n of names) {
+      const nn = logoNorm(n);
+      if (!nn || !qn) continue;
+      let s = 0;
+      if (nn === qn) s = 100;
+      else if (nn.startsWith(qn) || (qn.startsWith(nn) && nn.length >= 3)) s = 60;
+      else if (nn.includes(qn)) s = 40;
+      else if (qw.length && qw.every(w => nn.includes(w))) s = 25;
+      best = Math.max(best, s);
+    }
+    return best;
+  }
+  // iptv-org's open channel database: names, alternate names and logos for ~40,000 channels.
+  async function searchIptvOrg(q) {
+    if (!iptvLogoData) {
+      iptvLogoData = Promise.all([getJson('https://iptv-org.github.io/api/channels.json'), getJson('https://iptv-org.github.io/api/logos.json')])
+        .then(([channels, logos]) => {
+          const byId = new Map();
+          for (const l of logos) if (rasterLogo(l.url) && l.format !== 'SVG') (byId.get(l.channel) || byId.set(l.channel, []).get(l.channel)).push(l);
+          return {channels: channels.filter(c => byId.has(c.id) && !c.is_nsfw), byId};
+        });
+      iptvLogoData.catch(() => { iptvLogoData = null; });
+    }
+    const {channels, byId} = await iptvLogoData;
+    const hits = [];
+    for (const c of channels) {
+      let s = nameScore(q, [c.name, ...(c.alt_names || [])]);
+      if (!s) continue;
+      if (c.country === 'US') s += 15;
+      if (c.closed) s -= 30;
+      hits.push({c, s});
+    }
+    hits.sort((a, b) => b.s - a.s);
+    const out = [];
+    for (const {c} of hits.slice(0, 16)) {
+      const logos = byId.get(c.id).slice().sort((a, b) => (b.in_use - a.in_use) || ((b.width || 0) - (a.width || 0)));
+      for (const l of logos.slice(0, 3)) out.push({url: l.url, label: c.name, sub: [c.country, l.width && l.height ? l.width + '×' + l.height : '', l.tags && l.tags.join(' ')].filter(Boolean).join('  •  ')});
+    }
+    return out;
+  }
+  // tv-logo/tv-logos on GitHub: clean PNG station logos sorted by country.
+  async function searchTvLogos(q) {
+    if (!tvLogoTree) {
+      tvLogoTree = getJson('https://api.github.com/repos/tv-logo/tv-logos/git/trees/main?recursive=1')
+        .then(t => (t.tree || []).map(f => f.path).filter(p => /^countries\/.+\.png$/i.test(p)));
+      tvLogoTree.catch(() => { tvLogoTree = null; });
+    }
+    const paths = await tvLogoTree;
+    const hits = [];
+    for (const p of paths) {
+      const parts = p.split('/');
+      const base = parts[parts.length - 1].replace(/\.png$/i, '').replace(/-[a-z]{2}$/i, '');
+      let s = nameScore(q, [base, base.replace(/-hd$/, '')]);
+      if (!s) continue;
+      if (parts[1] === 'united-states') s += 15;
+      hits.push({p, s, name: base.replace(/-/g, ' '), country: parts[1].replace(/-/g, ' ')});
+    }
+    hits.sort((a, b) => b.s - a.s);
+    return hits.slice(0, 24).map(h => ({url: 'https://raw.githubusercontent.com/tv-logo/tv-logos/main/' + h.p.split('/').map(encodeURIComponent).join('/'), label: h.name, sub: h.country}));
+  }
+  // Wikimedia Commons: most US networks have their logo there; Commons turns SVGs into PNGs for us.
+  async function searchCommons(q) {
+    const url = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=16' +
+      '&gsrsearch=' + encodeURIComponent(q + ' logo') + '&prop=imageinfo&iiprop=url&iiurlwidth=500';
+    const r = await getJson(url);
+    const pages = Object.values((r.query || {}).pages || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
+    return pages.map(p => ({url: ((p.imageinfo || [])[0] || {}).thumburl, label: p.title.replace(/^File:/, '').replace(/\.[a-z]+$/i, ''), sub: 'Wikimedia Commons'}))
+      .filter(x => rasterLogo(x.url));
+  }
+  const LOGO_SOURCES = [
+    {title: 'TV channel database (iptv-org)', run: searchIptvOrg},
+    {title: 'Station logo collection (tv-logos)', run: searchTvLogos},
+    {title: 'Wikimedia Commons', run: searchCommons}
+  ];
+  // Kodi has no "edit favorite", so the favorite is removed and added back with the new picture.
+  // Channel favorites saved after it are re-added too, so the order on the TV stays the same.
+  async function setFavoriteThumb(spec, url) {
+    const all = await favorites(true);
+    const i = all.findIndex(f => favKey(f) === favKey(spec));
+    if (i < 0) throw new Error('That favorite is gone');
+    const redo = [all[i], ...all.slice(i + 1).filter(f => f.type === 'media' && isChannelFav(f))];
+    const params = f => { const p = {title: f.title, type: f.type}; for (const k of ['path', 'window', 'windowparameter', 'thumbnail']) if (f[k]) p[k] = f[k]; return p; };
+    for (const f of redo) await rpc('Favourites.AddFavourite', params(f));
+    const gone = await favorites(true);
+    if (redo.some(f => gone.some(g => favKey(g) === favKey(f)))) throw new Error('Kodi kept the old one');
+    const failed = [];
+    for (const f of redo) {
+      try { await rpc('Favourites.AddFavourite', params(f === all[i] ? Object.assign({}, f, {thumbnail: url}) : f)); } catch { failed.push(f.title); }
+    }
+    const after = await favorites(true);
+    for (const f of redo) if (!after.some(g => favKey(g) === favKey(f)) && !failed.includes(f.title)) failed.push(f.title);
+    if (failed.length) throw new Error('Kodi did not take back: ' + failed.join(', '));
+  }
+  async function renderLogo(path, query, token) {
+    setHero('Find station logo', 'Loading…', '', '');
+    const {head} = pageHead('Logo', false);
+    head.querySelector('.back').textContent = '‹ TV Channel Favorites';
+    view.replaceChildren(head);
+    let spec;
+    try { spec = (await favorites(true)).find(f => f.path === path); } catch (e) { setHero('Find station logo', 'Could not load favorites: ' + e.message, '', ''); return; }
+    if (token !== navToken) return;
+    if (!spec) { setHero('Find station logo', 'That favorite is no longer in the list', '', ''); return; }
+    const q = query || stationName(spec.title);
+    const current = favItem(spec).art.thumb;
+    setHero(spec.title, 'Pick the right logo  •  it shows on the TV and here', '', '');
+    const now = el('div', 'logo-now');
+    const nowArt = el('div', 'logo-art');
+    if (current) { const im = el('img'); im.alt = ''; im.src = image(current); nowArt.append(im); } else nowArt.append(el('span', 'fallback', 'No picture'));
+    now.append(nowArt, el('div', 'logo-now-text', 'Now showing for “' + spec.title + '”'));
+    const form = el('form', 'search-box');
+    form.setAttribute('role', 'search');
+    const input = el('input');
+    input.type = 'search';
+    input.placeholder = 'Station name, e.g. MeTV';
+    input.setAttribute('aria-label', 'Search station logos');
+    input.value = q;
+    const submit = el('button', null, 'Search');
+    submit.type = 'submit';
+    form.append(input, submit);
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const v = input.value.trim().slice(0, 80);
+      if (v) go('#logo/' + encodeURIComponent(path) + '/' + encodeURIComponent(v), true);
+    });
+    const link = el('form', 'search-box compact');
+    const linkIn = el('input');
+    linkIn.type = 'url';
+    linkIn.placeholder = 'Or paste a picture link (PNG or JPG)';
+    linkIn.setAttribute('aria-label', linkIn.placeholder);
+    const linkGo = el('button', null, 'Use link');
+    linkGo.type = 'submit';
+    link.append(linkIn, linkGo);
+    view.append(now, form, link);
+    let busy = false;
+    const pick = async (url, label) => {
+      if (busy) return;
+      if (!window.confirm('Use this logo for "' + spec.title + '"?' + (label ? '\n\n' + label : ''))) return;
+      busy = true;
+      toast('Saving the logo…');
+      try {
+        await setFavoriteThumb(spec, url);
+        toast('New logo saved for ' + spec.title);
+        go('#favorites/channels');
+      } catch (e) { toast('Could not save the logo: ' + e.message, true); busy = false; }
+    };
+    link.addEventListener('submit', e => {
+      e.preventDefault();
+      const u = linkIn.value.trim();
+      if (!rasterLogo(u)) { toast('Paste a full http(s) link to a PNG or JPG picture', true); return; }
+      pick(u, u);
+    });
+    autofocus(input);
+    let total = 0;
+    await Promise.all(LOGO_SOURCES.map(src => {
+      const s = el('section', 'row');
+      const h = el('div', 'row-head');
+      h.append(el('h2', null, src.title));
+      const grid = el('div', 'grid wide logo-grid');
+      grid.dataset.nav = 'grid';
+      grid.append(el('p', 'empty', 'Searching…'));
+      s.append(h, grid);
+      view.append(s);
+      return src.run(q).then(items => {
+        if (token !== navToken) return;
+        const seen = new Set();
+        items = items.filter(x => !seen.has(x.url) && seen.add(x.url));
+        total += items.length;
+        if (!items.length) { grid.replaceChildren(el('p', 'empty', 'No matches for “' + q + '”.')); return; }
+        grid.replaceChildren(...items.map(x => {
+          const b = el('button', 'tile wide logo-pick');
+          b.type = 'button';
+          const a = el('div', 'art');
+          const im = el('img');
+          im.alt = '';
+          im.loading = 'lazy';
+          im.referrerPolicy = 'no-referrer';
+          im.src = x.url;
+          im.addEventListener('error', () => b.remove());
+          a.append(im);
+          b.append(a, el('div', 't1', x.label), el('div', 't2', x.sub || ''));
+          b.setAttribute('aria-label', x.label + (x.sub ? ', ' + x.sub : ''));
+          b.addEventListener('click', () => pick(x.url, x.label + (x.sub ? '  •  ' + x.sub : '')));
+          return b;
+        }));
+      }).catch(e => { if (token === navToken) grid.replaceChildren(el('p', 'empty', 'This source is unavailable right now: ' + e.message)); });
+    }));
+    if (token === navToken) setHero(spec.title, total ? 'Tap the right logo to use it  •  search: ' + q : 'No logos found for “' + q + '”. Try a shorter name.', '', '');
+  }
+
   function line1(it) { return clean(it.showtitle && isEpisode(it) ? it.showtitle : (it.title || it.label || '')); }
   function line2(it) {
     if (isEpisode(it)) return ['S' + (it.season >= 0 ? it.season : '') + 'E' + it.episode, it.title || it.label].filter(Boolean).join('  •  ');
@@ -521,6 +727,7 @@
       if (it.type !== 'unknown' || it.year || isEpisode(it)) add('Find streams', () => findStreams(it), true);
     }
     if (it.__fav) {
+      if (isChannelFav(it.__spec) && it.__spec.type === 'media') add('🖼 Find station logo', () => { closeSheet(); go('#logo/' + encodeURIComponent(it.__spec.path)); }, true);
       add('✕ Remove from favorites', () => removeFavorite(it), true);
     } else if (!isLauncher(it) && !it.__tvOnly) {
       const star = add('☆ Add to favorites', () => toggleFavorite(it, star), true);
@@ -991,11 +1198,25 @@
     }
     if (token !== navToken) return;
     list = list.filter(group.test);
+    let logos = null;
     if (groupId === 'channels') {
       const add = el('button', 'action secondary', '＋ Pick channels');
       add.type = 'button';
       add.addEventListener('click', () => go('#channels/pick'));
       head.append(add);
+      // Logo mode: tapping a channel opens the logo search for it.
+      logos = el('button', 'action secondary', '🖼 Fix logos');
+      logos.type = 'button';
+      logos.hidden = !list.length;
+      logos.addEventListener('click', () => {
+        const on = !grid.classList.contains('logos');
+        grid.classList.toggle('logos', on);
+        if (on && removing) rm.click();
+        logos.textContent = on ? '✓ Done' : '🖼 Fix logos';
+        logos.setAttribute('aria-pressed', String(on));
+        setHero(title, on ? 'Tap a channel to search for its proper logo' : plural(list.length, 'favorite') + '  •  the same list as the TV', '', '');
+      });
+      head.append(logos);
     }
     // Remove mode: each tile shows ✕ and a tap takes it out of favorites.
     let removing = false;
@@ -1005,12 +1226,14 @@
     head.append(rm);
     rm.addEventListener('click', () => {
       removing = !removing;
+      if (removing && logos && grid.classList.contains('logos')) logos.click();
       grid.classList.toggle('removing', removing);
       rm.textContent = removing ? '✓ Done removing' : '✕ Remove favorites';
       rm.setAttribute('aria-pressed', String(removing));
       setHero(title, removing ? 'Tap a favorite to remove it' : plural(list.length, 'favorite') + '  •  the same list as the TV', '', '');
     });
     const onFav = async (it, node) => {
+      if (grid.classList.contains('logos') && it.__spec.type === 'media') return go('#logo/' + encodeURIComponent(it.__spec.path));
       if (!removing) return openItem(it);
       if (!window.confirm('Remove "' + it.title + '" from favorites?')) return;
       node.disabled = true;
@@ -1084,6 +1307,7 @@
     if (name === 'remote') return renderRemote();
     if (name === 'power') return renderPower();
     if (name === 'favorites') return renderFavorites(token, arg);
+    if (name === 'logo' && rest[0]) return renderLogo(decodeURIComponent(rest[0]), decodeURIComponent(rest.slice(1).join('/')), token);
     return renderHome(token);
   }
 
