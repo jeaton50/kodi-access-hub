@@ -324,3 +324,8 @@ a { color: inherit; }
 @media (max-width: 700px) { .adv-group.more .view-pick { flex: 1 1 140px; justify-content: space-between; } }
 .tile.wide .prog { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--accent); }
 .search-genres { margin: 0 0 22px; }
+
+/* Shuffle a season (jmb-shuffle) */
+.shuffle-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -6px 0 20px; }
+.shuffle-label { color: var(--text-2); font-weight: 600; margin-right: 4px; }
+.page-head .shuffle { flex: 0 0 auto; }

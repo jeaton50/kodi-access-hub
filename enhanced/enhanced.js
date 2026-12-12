@@ -167,7 +167,19 @@
   const pad = n => String(n).padStart(2, '0');
   const minutes = s => s ? Math.round(s / 60) + ' min' : '';
   // JellyCon puts the episode count in "episode" on shows and seasons, so trust the type first.
-  const isEpisode = it => it.type === 'episode' || (it.type !== 'tvshow' && it.type !== 'season' && it.type !== 'movie' && it.episode > 0 && !!it.showtitle);
+  // A folder is never an episode: JellyCon lists some shows' seasons (Seinfeld) as type "unknown" with an episode count and show title,
+  // which made the menu offer "Play on TV" for a season folder, and that plays nothing.
+  const isEpisode = it => it.type === 'episode' || (it.filetype !== 'directory' && it.type !== 'tvshow' && it.type !== 'season' && it.type !== 'movie' && it.episode > 0 && !!it.showtitle);
+  // JellyCon season folders: .../Shows/<series>/Episodes?...seasonId=<season>... ("All" has no seasonId).
+  function seasonOf(path) {
+    if (!/^plugin:\/\/plugin\.video\.jellycon\//.test(path || '')) return null;
+    let s = String(path);
+    for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(s); i++) { try { s = decodeURIComponent(s); } catch { break; } }
+    const m = /\/Shows\/([0-9a-f]{32})\/Episodes\?/i.exec(s);
+    if (!m) return null;
+    const season = /[?&]seasonId=([0-9a-f]{32})/i.exec(s);
+    return {series: m[1], season: season ? season[1] : ''};
+  }
   // jmediabox "?go=N" items run a Kodi command (launch an add-on, open a TV window), so they have no folder to list.
   const isLauncher = it => !it.__channel && !it.__fav && /^plugin:\/\/plugin\.video\.jmediabox\/.*[?&]go=\d/.test(it.file || '');
   // Kodi label tags such as [B]Live TV[/B] or [COLOR red]x[/COLOR].
@@ -636,6 +648,21 @@
       setTimeout(pollNow, 1500);
     } catch (e) { toast('Could not start playback: ' + e.message, true); }
   }
+  // Shuffle play a season (or the whole show): JellyCon queues every episode of that parent in random order.
+  async function shufflePlay(id, what) {
+    try {
+      await rpc('Player.Open', {item: {file: JC + 'item_id=' + id + '&mode=PLAY&action=shuffle'}});
+      toast('Shuffling on the TV: ' + what);
+      closeSheet();
+      setTimeout(pollNow, 2500);
+    } catch (e) { toast('Could not start shuffle: ' + e.message, true); }
+  }
+  function shuffleButton(info, what, label) {
+    const b = el('button', 'action secondary shuffle', label || '🔀 Shuffle');
+    b.type = 'button';
+    b.addEventListener('click', () => shufflePlay(info.season || info.series, what));
+    return b;
+  }
   async function findStreams(it) {
     const show = isEpisode(it) ? (it.showtitle || '') : '';
     const args = ['jacktook', show ? '' : (it.title || it.label || ''), String(it.year || ''), show,
@@ -741,6 +768,8 @@
       $('sheet-plot').textContent = it.plot || '';
       const folder = it.filetype === 'directory' && !isEpisode(it) && it.type !== 'movie';
       if (folder) add(it.type === 'tvshow' || it.type === 'season' ? 'Open seasons' : 'Open', () => { closeSheet(); go('#dir/' + encodePath(it.file, line1(it))); });
+      const series = folder && it.type === 'tvshow' && /plugin\.video\.jellycon/.test(it.file) ? /\/Shows\/([0-9a-f]{32})\//i.exec(it.file) : null;
+      if (series) add('🔀 Shuffle all seasons', () => shufflePlay(series[1], line1(it) + ', all seasons'), true);
       else {
         const resumable = it.resume && it.resume.position > 0;
         add(resumable ? 'Resume on TV' : playable(it) ? 'Play on TV' : 'Open on TV', () => play(it));
@@ -924,6 +953,7 @@
       return;
     }
     if (token !== navToken) return;
+    addShuffle(head, grid, path, title, items);
     const style = guessStyle(items);
     grid.classList.add(style);
     const tiles = items.map(it => ({it, node: tile(it, style, openItem)}));
@@ -935,6 +965,30 @@
       for (const t of tiles) t.node.hidden = q !== '' && !(line1(t.it) + ' ' + (t.it.label || '')).toLowerCase().includes(q);
     });
     if (filter.value) filter.dispatchEvent(new Event('input'));
+  }
+  // Season page: one Shuffle button. Seasons page of a show: a Shuffle chip for each season plus all seasons.
+  function addShuffle(head, grid, path, title, items) {
+    for (const old of grid.parentNode ? grid.parentNode.querySelectorAll('.shuffle-bar') : []) old.remove();
+    head.querySelectorAll('.shuffle').forEach(b => b.remove());
+    const here = seasonOf(path);
+    if (here && items.some(isEpisode)) {
+      head.append(shuffleButton(here, title, here.season ? '🔀 Shuffle this season' : '🔀 Shuffle all episodes'));
+      return;
+    }
+    const seasons = items.map(it => ({it, info: it.filetype === 'directory' ? seasonOf(it.file) : null})).filter(x => x.info);
+    if (!seasons.length) return;
+    const bar = el('div', 'shuffle-bar');
+    bar.dataset.nav = 'row';
+    bar.append(el('span', 'shuffle-label', '🔀 Shuffle'));
+    for (const {it, info} of seasons) {
+      const name = clean(it.label || it.title);
+      const b = el('button', 'chip', info.season ? name.replace(/^Season\s+/i, 'Season ') : 'All seasons');
+      b.type = 'button';
+      b.setAttribute('aria-label', 'Shuffle ' + (info.season ? name : 'all seasons') + ' of ' + title);
+      b.addEventListener('click', () => shufflePlay(info.season || info.series, title + (info.season ? ', ' + name : ', all seasons')));
+      bar.append(b);
+    }
+    grid.before(bar);
   }
   function guessStyle(items) {
     const sample = items.slice(0, 10);
