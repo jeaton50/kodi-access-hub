@@ -768,12 +768,12 @@
       $('sheet-plot').textContent = it.plot || '';
       const folder = it.filetype === 'directory' && !isEpisode(it) && it.type !== 'movie';
       if (folder) add(it.type === 'tvshow' || it.type === 'season' ? 'Open seasons' : 'Open', () => { closeSheet(); go('#dir/' + encodePath(it.file, line1(it))); });
-      const series = folder && it.type === 'tvshow' && /plugin\.video\.jellycon/.test(it.file) ? /\/Shows\/([0-9a-f]{32})\//i.exec(it.file) : null;
-      if (series) add('🔀 Shuffle all seasons', () => shufflePlay(series[1], line1(it) + ', all seasons'), true);
       else {
         const resumable = it.resume && it.resume.position > 0;
         add(resumable ? 'Resume on TV' : playable(it) ? 'Play on TV' : 'Open on TV', () => play(it));
       }
+      const series = folder && it.type === 'tvshow' && /plugin\.video\.jellycon/.test(it.file) ? /\/Shows\/([0-9a-f]{32})\//i.exec(it.file) : null;
+      if (series) add('🔀 Shuffle all seasons', () => shufflePlay(series[1], line1(it) + ', all seasons'), true);
       if (it.type !== 'unknown' || it.year || isEpisode(it)) add('Find streams', () => findStreams(it), true);
     }
     if (it.__fav) {
