@@ -252,7 +252,8 @@
   // Runs a Kodi command the way the TV's home shortcuts do: through the VPN switch for VPN add-ons.
   async function tvCommand(builtin, path) {
     if (VPN_ADDONS.has(addonId(path))) {
-      await rpc('Addons.ExecuteAddon', {addonid: 'service.local.vpn.favourites', params: ['vpn', b64url(builtin)]});
+      // jmb-vpnweb: ExecuteAddon on the VPN switch opens its plugin folder (it is also a video plugin), so go through the tools script.
+      await rpc('Addons.ExecuteAddon', {addonid: 'script.jmediabox.tools', params: ['vpn', b64url(builtin)]});
       return true;
     }
     return false;
