@@ -650,14 +650,26 @@
       setTimeout(pollNow, 1500);
     } catch (e) { toast('Could not start playback: ' + e.message, true); }
   }
-  // Shuffle play a season (or the whole show): JellyCon queues every episode of that parent in random order.
+  // Shuffle play a season (or the whole show). script.jmediabox.shuffle (jmb-noreplay) skips episodes already shuffled
+  // until all have played, then starts over; without it, JellyCon's plain random shuffle.
   async function shufflePlay(id, what) {
     try {
-      await rpc('Player.Open', {item: {file: JC + 'item_id=' + id + '&mode=PLAY&action=shuffle'}});
-      toast('Shuffling on the TV: ' + what);
+      try {
+        await rpc('Addons.ExecuteAddon', {addonid: 'script.jmediabox.shuffle', params: ['shuffle', id]});
+      } catch {
+        await rpc('Player.Open', {item: {file: JC + 'item_id=' + id + '&mode=PLAY&action=shuffle'}});
+      }
+      toast('Shuffling on the TV: ' + what + '. Episodes you have already shuffled are skipped.');
       closeSheet();
       setTimeout(pollNow, 2500);
     } catch (e) { toast('Could not start shuffle: ' + e.message, true); }
+  }
+  async function shuffleReset(seriesId, show) {
+    try {
+      await rpc('Addons.ExecuteAddon', {addonid: 'script.jmediabox.shuffle', params: ['reset', seriesId]});
+      toast('Shuffle reset for ' + show + '. Every episode is back in.');
+      closeSheet();
+    } catch (e) { toast('Could not reset the shuffle: ' + e.message, true); }
   }
   function shuffleButton(info, what, label) {
     const b = el('button', 'action secondary shuffle', label || '🔀 Shuffle');
@@ -776,6 +788,7 @@
       }
       const series = folder && it.type === 'tvshow' && /plugin\.video\.jellycon/.test(it.file) ? /\/Shows\/([0-9a-f]{32})\//i.exec(it.file) : null;
       if (series) add('🔀 Shuffle all seasons', () => shufflePlay(series[1], line1(it) + ', all seasons'), true);
+      if (series) add('↺ Reset shuffle', () => shuffleReset(series[1], line1(it)), true);
       if (it.type !== 'unknown' || it.year || isEpisode(it)) add('Find streams', () => findStreams(it), true);
     }
     if (it.__fav) {
@@ -990,6 +1003,11 @@
       b.addEventListener('click', () => shufflePlay(info.season || info.series, title + (info.season ? ', ' + name : ', all seasons')));
       bar.append(b);
     }
+    const reset = el('button', 'chip', '↺ Reset');
+    reset.type = 'button';
+    reset.setAttribute('aria-label', 'Reset the shuffle for ' + title + ' so every episode comes back');
+    reset.addEventListener('click', () => shuffleReset(seasons[0].info.series, title));
+    bar.append(reset);
     grid.before(bar);
   }
   function guessStyle(items) {
