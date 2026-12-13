@@ -641,6 +641,7 @@
   // ---------- Actions ----------
   async function play(it) {
     try {
+      await rpc('Playlist.Clear', {playlistid: 1}).catch(() => {});
       if (it.__channel) await rpc('Player.Open', {item: {channelid: it.channelid}});
       else if (!(await tvCommand('PlayMedia("' + it.file + '")', it.file))) await rpc('Player.Open', {item: {file: it.file}});
       toast((playable(it) ? 'Playing on the TV: ' : 'Opened on the TV: ') + (it.__channel ? it.label : line1(it)) +
@@ -1580,7 +1581,7 @@
       cell('↩', {m: 'Input.Back'}, '', 'Back'), cell('▼', {m: 'Input.Down'}, '', 'Down'), cell('⌂', {m: 'Input.Home'}, '', 'Home'));
     const keys = el('div', 'keys');
     keys.append(
-      cell('Play / Pause', {m: 'Input.ExecuteAction', p: {action: 'playpause'}}),
+      (() => { const b = el('button', '', 'Play / Pause'); b.type = 'button'; b.addEventListener('click', playPauseKey); return b; })(),
       cell('Stop', {m: 'Input.ExecuteAction', p: {action: 'stop'}}),
       cell('Player menu', {m: 'Input.ShowOSD'}),
       cell('Volume −', {m: 'Application.SetVolume', p: {volume: 'decrement'}}),
@@ -2026,11 +2027,35 @@
     } catch { /* weather is optional */ }
   }
   let nowPlayer = null;
+  // jmb-queue: a shuffle leaves its episode queue in Kodi's video playlist. Pressing Play with nothing on later
+  // restarts that old queue from its first episode, so the same episodes come back. Clear it once the TV is idle.
+  let idleSince = 0;
+  async function clearOldQueue() {
+    try {
+      const players = await rpc('Player.GetActivePlayers');
+      if ((players || []).length) return false;
+      const r = await rpc('Playlist.GetItems', {playlistid: 1, limits: {start: 0, end: 1}});
+      if (!r || !r.limits || !r.limits.total) return false;
+      await rpc('Playlist.Clear', {playlistid: 1});
+      return true;
+    } catch { return false; }
+  }
+  async function playPauseKey() {
+    if (await clearOldQueue()) return toast('Nothing is playing, so there is nothing to pause or resume.');
+    rpc('Input.ExecuteAction', {action: 'playpause'}).catch(e => toast(e.message, true));
+  }
   async function pollNow() {
     try {
       const players = await rpc('Player.GetActivePlayers');
       const p = (players || []).find(x => x.type === 'video') || (players || [])[0];
-      if (!p) { nowPlayer = null; $('now').hidden = true; document.body.classList.remove('has-now'); return; }
+      if (!p) {
+        nowPlayer = null; $('now').hidden = true; document.body.classList.remove('has-now');
+        // Wait out the short gap between two episodes of a queue before treating the TV as idle.
+        if (!idleSince) idleSince = Date.now();
+        else if (idleSince > 0 && Date.now() - idleSince > 15000) { idleSince = -1; clearOldQueue(); }
+        return;
+      }
+      idleSince = 0;
       nowPlayer = p.playerid;
       const [{item}, props] = await Promise.all([
         rpc('Player.GetItem', {playerid: p.playerid, properties: ['title', 'showtitle', 'season', 'episode', 'thumbnail', 'art', 'channel']}),
@@ -2098,7 +2123,7 @@
     const pad = el('div', 'mini-pad');
     pad.append(
       btn('+', () => send('Application.SetVolume', {volume: 'increment'}), '', 'Volume up'),
-      btn('⏯', act('playpause'), '', 'Play or pause'),
+      btn('⏯', playPauseKey, '', 'Play or pause'),
       btn('▲', () => send('Input.Up'), '', 'Up'),
       btn('☰', () => send('Input.ContextMenu'), '', 'Menu'),
       btn('+', act('channelup'), '', 'Channel up'),
