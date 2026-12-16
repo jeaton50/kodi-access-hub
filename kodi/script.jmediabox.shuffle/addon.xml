@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="script.jmediabox.shuffle" version="1.0.0" name="JMediaBox Shuffle" provider-name="Kodi Control Hub">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0"/>
+  </requires>
+  <extension point="xbmc.python.script" library="default.py"/>
+  <extension point="xbmc.service" library="service.py"/>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Shuffle a Jellyfin season or show without repeats</summary>
+    <description lang="en_GB">Plays episodes you have not shuffled yet, in random order. Starts over by itself once every episode has played, or on Reset. Marks finished episodes watched in Jellyfin.</description>
+    <platform>all</platform>
+  </extension>
+</addon>
